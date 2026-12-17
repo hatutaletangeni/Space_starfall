@@ -36,7 +36,7 @@ function craterRelief(n,planet){
 function groundHeight(n,planet,value){
  if(planet.type==='Gas Giant')return 0;
  const e=value??field(n,planet.seed),detail=noise(n[0]*88,n[1]*88,n[2]*88,planet.seed+9);
- if(planet.kind==='asteroid'){const relief=(e-.5)*Math.min(9,planet.radius*.10)+Math.max(0,detail-.48)*Math.min(4,planet.radius*.05);return relief+craterRelief(n,planet);}
+ if(planet.kind==='asteroid'){const relief=(e-.5)*Math.min(9,planet.radius*.10)+Math.max(0,detail-.48)*Math.min(4,planet.radius*.05);return relief+craterRelief(n,planet)+(planet.isComet?root.StarfallComets.relief(planet,n):0);}
  const sea=planet.type==='Ocean'?.56:planet.type==='Temperate'?.47:planet.type==='Lush'?.48:.19;
  if(['Temperate','Lush','Ocean'].includes(planet.type)&&e<sea)return craterRelief(n,planet);
  const base=Math.max(0,e-sea),height=Math.min(110,3+Math.pow(base,1.3)*158+Math.max(0,detail-.5)*11);
@@ -49,6 +49,7 @@ if(t==='Shattered'){
 }
 if(planet.landable)return BIOMES.color(planet,n,h,value??field(n,planet.seed),biome);const e=value??field(n,planet.seed),sea=t==='Ocean'?.56:t==='Temperate'?.47:t==='Lush'?.48:.19;
 let c;
+if(planet.isComet)return V.mix([.12,.115,.11],[.65,.82,.91],V.clamp((e-.34)*3.1,0,1));
 if(t==='Gas Giant'){const bands=Math.sin(n[1]*57+field(n,planet.seed)*17),storm=Math.sin(n[0]*22+n[2]*29+field(n,planet.seed)*25);return V.mix([.37,.23,.18],[.84,.71,.49],V.clamp(.49+.28*bands+.09*storm,0,1));}
 if(['Temperate','Lush','Ocean'].includes(t)&&h<1){const shallow=V.clamp((e-sea+.12)*3,0,1);c=V.mix([.038,.097,.161],[.11,.20,.27],shallow);}
 else if(t==='Volcanic')c=V.mix([.16,.125,.125],[.43,.22,.14],V.clamp(h/75,0,1));
@@ -60,8 +61,24 @@ else c=V.mix(t==='Lush'?[.11,.29,.18]:[.26,.35,.235],[.62,.63,.47],V.clamp(h/85,
 const polar=V.clamp((Math.abs(n[1])-.88)*8.8,0,1)*(t==='Volcanic'||t==='Desert'?0:1);
 c=V.mix(c,[.84,.87,.85],polar);return c;
 }
-function compile(gl,type,source){let s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
-function program(gl,vs,fs){const p=gl.createProgram();gl.attachShader(p,compile(gl,gl.VERTEX_SHADER,vs));gl.attachShader(p,compile(gl,gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));return p;}
+function compile(gl,type,source){
+ const shader=gl.createShader(type);
+ gl.shaderSource(shader,source);gl.compileShader(shader);
+ if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)){
+  const message=gl.getShaderInfoLog(shader);gl.deleteShader(shader);throw Error(message);
+ }
+ return shader;
+}
+function program(gl,vs,fs){
+ const p=gl.createProgram();let vertex,fragment;
+ try{
+  vertex=compile(gl,gl.VERTEX_SHADER,vs);fragment=compile(gl,gl.FRAGMENT_SHADER,fs);
+  gl.attachShader(p,vertex);gl.attachShader(p,fragment);gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+  return p;
+ }catch(e){gl.deleteProgram(p);throw e;}
+ finally{if(vertex)gl.deleteShader(vertex);if(fragment)gl.deleteShader(fragment);}
+}
 const meshVS=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos;layout(location=1) in vec3 aNormal;layout(location=2) in vec3 aColor;
@@ -114,7 +131,7 @@ function evaluateLighting(body,sys,galaxy,position){
 const meshFS=`#version 300 es
 precision highp float;in vec3 vWorld;in vec3 vNormal;in vec3 vColor;
 uniform vec3 uCamera,uLight,uStarColor,uBounceDir,uBounceColor,uHeadlampPos,uHeadlampDir,uFogColor;
-uniform vec4 uOccluder;uniform float uStarPower,uAmbient,uBouncePower,uHeadlampPower,uFogDensity,uShip,uClimateIce,uEcologyAlpha;
+uniform float uPhysical,uHDR;uniform vec4 uOccluder;uniform float uStarPower,uAmbient,uBouncePower,uHeadlampPower,uFogDensity,uShip,uClimateIce,uEcologyAlpha;
 out vec4 frag;
 float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 void main(){
@@ -132,8 +149,26 @@ void main(){
  illumination+=vec3(1.,.88,.69)*max(0.,dot(N,normalize(toLamp)))*beam*uHeadlampPower/(1.+distance*distance*.0009);
  // Vertex colors stay attached to the terrain; no camera-relative noise that swims.
  vec3 groundColor=vColor;if(uShip<.5){groundColor=mix(groundColor,vec3(.78,.86,.90),clamp(uClimateIce,0.,1.));groundColor*=1.-clamp(-uClimateIce,0.,1.)*.3;}
- vec3 color=clamp(groundColor*illumination,0.,1.);
- if(uShip>.5)color=max(color,vColor*.075);if(uShip>1.5)color=max(color,vColor*.93);
+ vec3 color=groundColor*illumination;
+ if(uPhysical>.5 && uShip<1.5 && diffuse>.001){
+  // GGX microfacet distribution with Schlick Fresnel and Smith masking.
+  // Material families use the draw category, retaining the original vertex palette.
+  float metal=uShip>.5?.28:0.;
+  float rough=uShip>.5?.44:.88;
+  vec3 V=normalize(uCamera-vWorld),L=normalize(uLight),H=normalize(L+V);
+  float nv=max(dot(N,V),.001),nh=max(dot(N,H),0.),vh=clamp(dot(V,H),0.,1.);
+  float a2=rough*rough*rough*rough,k=(rough+1.)*(rough+1.)*.125;
+  float denom=nh*nh*(a2-1.)+1.;
+  float D=a2/(3.14159265*denom*denom);
+  float G=nv/(nv*(1.-k)+k)*diffuse/(diffuse*(1.-k)+k);
+  vec3 F0=mix(vec3(.04),groundColor,metal),F=F0+(1.-F0)*pow(1.-vh,5.);
+  vec3 spec=D*G*F/max(.001,4.*nv*diffuse);
+  vec3 diffuseBRDF=(1.-F)*(1.-metal)*groundColor/3.14159265;
+  vec3 direct=uStarColor*starShadow*uStarPower*diffuse;
+  color=groundColor*(illumination-direct)+direct*3.14159265*(diffuseBRDF+spec);
+ }
+ color=clamp(color,0.,uHDR>.5?6.:1.);
+ if(uShip>.5)color=max(color,vColor*.075);if(uShip>1.5)color=max(color,vColor*(uHDR>.5&&uShip==2.?2.15:.93));
  // Preserve hull relief in silhouette without brightening terrain or other craft.
  if(uShip>1.2 && uShip<1.4){
   float rim=pow(1.-abs(dot(N,normalize(uCamera-vWorld))),3.);
@@ -197,8 +232,8 @@ precision highp float;layout(location=0)in vec3 aPos;uniform mat4 uVP;uniform ve
 const ringFS=`#version 300 es
 precision highp float;uniform vec4 uTint;out vec4 frag;void main(){frag=uTint;}`;
 const sunFS=`#version 300 es
-precision highp float;in vec3 vWorld;in vec3 vNormal;uniform vec3 uTint;uniform float uTime;out vec4 frag;
-void main(){vec3 n=normalize(vNormal);float f=sin(n.x*53.+uTime*.67)*sin(n.y*39.-uTime*.31)*.055;float hot=0.84+.2*abs(sin(n.x*22.+n.z*17.+uTime*.14));frag=vec4(clamp(uTint*(1.2+f+hot*.16),0.,1.),1.);}`;
+precision highp float;in vec3 vWorld;in vec3 vNormal;uniform vec3 uTint;uniform float uTime,uHDR;out vec4 frag;
+void main(){vec3 n=normalize(vNormal);float f=sin(n.x*53.+uTime*.67)*sin(n.y*39.-uTime*.31)*.055;float hot=0.84+.2*abs(sin(n.x*22.+n.z*17.+uTime*.14));frag=vec4(clamp(uTint*(1.2+f+hot*.16),0.,1.)*(1.+uHDR*.65),1.);}`;
 const starVS=`#version 300 es
 precision highp float;layout(location=0)in vec4 aStar;layout(location=1)in float aBright;uniform mat4 uVP;uniform vec3 uOffset;uniform float uAlpha;uniform float uDpr;uniform float uTime;out float vAlpha;out float vHeat;
 void main(){vec4 clip=uVP*vec4(aStar.xyz+uOffset,1.);gl_Position=clip;float dz=max(1.,clip.w);gl_PointSize=clamp(aStar.w*uDpr*(850./(dz+700.)),1.35,6.2);vAlpha=aBright*uAlpha*(.88+.12*sin(uTime*2.1+float(gl_VertexID)*3.83));vHeat=aBright;}`;
@@ -852,9 +887,14 @@ class Renderer{
    for(const belt of sys.belts){if(Math.abs(distance-belt.radius)>belt.radius*.9+220000)continue;const a=belt.phase+this.galaxy.time*Math.PI*2/belt.period,cos=Math.cos(a),sin=Math.sin(a);
     for(const rock of belt.rocks){const x=rock[0]*cos-rock[2]*sin,z=rock[0]*sin+rock[2]*cos;const position=[sys.position[0]+x,sys.position[1]+rock[1],sys.position[2]+z];if(V.len(V.sub(position,eye))>18000)add(position,Math.max(55,belt.radius*.0018)*rock[3],[.55,.51,.49],.50);}
    }
-   for(const neb of sys.nebulae){if(distance>sys.star.radius*45)continue;for(const point of neb.cloud){add(V.add(sys.position,point.slice(0,3)),point[3],neb.color,point[4]);}}
-   for(const comet of sys.comets){const dir=comet.tail,scale=Math.max(3000,sys.star.radius*.22);add(comet.position,scale*.27,[.80,.94,1],.98);
-    for(let j=1;j<38;j++){const dist=j/37,drift=Math.sin(j*4.9+sys.star.radius)*scale*.055*dist;add([comet.position[0]+dir[0]*scale*j*.60+drift,comet.position[1]+dir[1]*scale*j*.60,comet.position[2]+dir[2]*scale*j*.60-drift],scale*(.48+dist*.8),[.35,.72,1],.68*(1-dist));}
+   for(const neb of sys.nebulae){if(distance>sys.star.radius*45)continue;for(const point of (this.economy?neb.cloud.filter((_,i)=>i%2===0):neb.cloud)){add(V.add(sys.position,point.slice(0,3)),point[3],neb.color,point[4]);}}
+   for(const comet of sys.comets){const dir=comet.tail,scale=Math.max(3000,sys.star.radius*.22);const strength=comet.activity??1;
+    if(V.len(V.sub(comet.position,eye))>scale)add(comet.position,scale*.27,[.80,.94,1],.35+.63*strength);
+    if(comet.dustTail)for(let j=1;j<=24;j+=this.economy?2:1){
+     const u=j/24,axis=V.mix(dir,comet.dustTail,u);
+     add(V.add(comet.position,V.mul(axis,scale*j*.42)),scale*(.34+u),[.92,.75,.52],.45*strength*(1-u));
+    }
+    for(let j=1;j<38;j+=this.economy?2:1){const dist=j/37,drift=Math.sin(j*4.9+sys.star.radius)*scale*.055*dist;add([comet.position[0]+dir[0]*scale*j*.60+drift,comet.position[1]+dir[1]*scale*j*.60,comet.position[2]+dir[2]*scale*j*.60-drift],scale*(.48+dist*.8),[.35,.72,1],.68*strength*(1-dist));}
    }
    if(sys.phenomenon==='pulsar') {const t=this.galaxy.time*.55,source=root.StarfallSpaceWeatherLW06?.source(sys,this.galaxy.seed),sp=source?.spinAxis||[.28,.90,.30],axis=V.norm([Math.cos(t)*sp[0]-Math.sin(t)*sp[2],sp[1],Math.sin(t)*sp[0]+Math.cos(t)*sp[2]]);for(const sign of [-1,1])for(let j=0;j<46;j++){const len=sys.star.radius*(1.15+j*.21),scatter=Math.sin(j*18.71+t)*sys.star.radius*.04*j/46;add([sys.position[0]+axis[0]*len*sign+scatter,sys.position[1]+axis[1]*len*sign,sys.position[2]+axis[2]*len*sign-scatter],sys.star.radius*.28,[.44,.77,1],.47*(1-j/52));}}
    if(sys.phenomenon==='supernova'&&root.StarfallSpaceWeatherLW06){
@@ -1051,7 +1091,7 @@ class Renderer{
    if(e.lavaMassFlowKgS>0&&values.length<1500){
     const flowReach=Math.min(24,2+Math.sqrt(e.lavaMassFlowKgS)*.045);
     const cooled=e.intensity>0 ? .38 : .2;
-    for(let j=1;j<=24;j++){
+    for(let j=1;j<=24;j+=this.economy?2:1){
      const fraction=j/24,angle=site.epochOffsetS*.011+j*.035;
      const tangent=V.norm(V.add(V.mul(right,Math.cos(angle)),V.mul(fwd,Math.sin(angle))));
      const localDir=V.norm(V.add(site.direction,V.mul(V.rot(tangent,body.spinAxis||[0,1,0],-(body.spinAngle||0)),flowReach*fraction/body.radius)));
@@ -1184,7 +1224,31 @@ class Renderer{
    else{const rocky=planet.type==='Volcanic'?[.34,.21,.17]:planet.type==='Ice'?[.61,.72,.75]:planet.type==='Desert'?[.58,.43,.29]:[.39,.43,.40];triangle(ax,cx,tip,rocky);triangle(cx,bx,tip,V.mix(rocky,[.16,.18,.20],.24));triangle(bx,dx,tip,rocky);triangle(dx,ax,tip,V.mix(rocky,[.14,.19,.16],.14));}
   }this.props=makeMesh(this.gl,p,n,c,indices);
  }
- render(state){if(!this.captureSize)this.latestFrameState=state;const renderW=this.captureSize?.width||this.canvas.width,renderH=this.captureSize?.height||this.canvas.height;this.frameDrawCalls=0;const gl=this.gl,cam=state.camera,near=state.nearest,alt=state.altitude,origin=cam.eye,viewer=state.viewerPosition||state.position,shipPos=state.shipPosition||state.position,lightPos=state.lightPosition||shipPos;
+ render(state){
+  const gl=this.gl,preview=!this.captureSize;
+  let post=false;
+  if(preview&&this.quality&&this.quality!=='classic'&&!this.opticsFailed){
+   try{
+    this.optics??=root.StarfallOptics.create(gl,program);
+    post=this.optics.begin(this.canvas.width,this.canvas.height);
+   }catch(error){
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);this.opticsFailed=true;
+    console.warn('Direct rendering fallback',error);
+   }
+  }
+  const hdr=post&&this.optics.hdr?1:0;
+  gl.useProgram(this.p.mesh);this.setFloat(this.p.mesh,'uPhysical',this.quality&&this.quality!=='classic'?1:0);
+  this.setFloat(this.p.mesh,'uHDR',hdr);
+  gl.useProgram(this.p.sun);this.setFloat(this.p.sun,'uHDR',hdr);
+  try{
+   this.renderScene(state);
+   if(post)this.optics.finish(this.quality==='cinema');
+   if(preview)this.outputMode=post?(hdr?'HDR · RGBA16F':'SDR · RGBA8'):'Direct';
+  }finally{
+   if(post)gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  }
+ }
+ renderScene(state){if(!this.captureSize)this.latestFrameState=state;const renderW=this.captureSize?.width||this.canvas.width,renderH=this.captureSize?.height||this.canvas.height;this.frameDrawCalls=0;const gl=this.gl,cam=state.camera,near=state.nearest,alt=state.altitude,origin=cam.eye,viewer=state.viewerPosition||state.position,shipPos=state.shipPosition||state.position,lightPos=state.lightPosition||shipPos;
   if(state.interior?.kind!=='cave')this.updatePatch(near,viewer,alt);this.propsPlanet=null;this.updateCelestial(cam);
   const nearSystem=near?this.galaxy.byId.get(near.systemId):this.galaxy.nearestSystem(origin);
   const radial=near?V.norm(V.sub(cam.eye,near.position)):[0,1,0];
@@ -1496,7 +1560,7 @@ class Renderer{
   }
  }
 
- dispose(){for(const tile of this.terrainTiles.values()){this.freeMesh(tile.ground);this.freeMesh(tile.props);}this.terrainTiles.clear();for(const obj of this.meshCache.values()){this.freeMesh(obj.world);this.freeMesh(obj.atmo);this.freeMesh(obj.cloud);}for(const m of this.ringCache.values())this.freeMesh(m);for(const mesh of this.debrisMeshes)this.freeMesh(mesh);this.debrisMeshes.length=0;this.freeMesh(this.sunSphere);this.freeMesh(this.sunHalo);this.freeMesh(this.ship);this.freeMesh(this.exhaust);this.freeMesh(this.rover);for(const mesh of this.infrastructure.values())this.freeMesh(mesh);this.infrastructure.clear();for(const mesh of this.ruins.values())this.freeMesh(mesh);this.ruins.clear();for(const mesh of this.ecologyMeshes.values())this.freeMesh(mesh);this.ecologyMeshes.clear();this.freeMesh(this.ecologyOrgans.heart);this.freeMesh(this.ecologyOrgans.stomach);for(const mesh of this.interiorMeshes.values())if(mesh)this.freeMesh(mesh);this.interiorMeshes.clear();for(const mesh of this.caveMeshes.values())this.freeMesh(mesh);this.caveMeshes.clear();for(const mesh of this.caveEntranceMeshes.values())this.freeMesh(mesh);this.caveEntranceMeshes.clear();for(const part of [this.avatarParts.body,this.avatarParts.cape,...this.avatarParts.legs,...this.avatarParts.arms,this.avatarParts.staff,this.avatarParts.glow,this.avatarParts.staffGlow])this.freeMesh(part);this.gl.deleteBuffer(this.effectBuffer);this.gl.deleteVertexArray(this.effectVao);for(const p of Object.values(this.p))this.gl.deleteProgram(p);}
+ dispose(){this.optics?.dispose();for(const tile of this.terrainTiles.values()){this.freeMesh(tile.ground);this.freeMesh(tile.props);}this.terrainTiles.clear();for(const obj of this.meshCache.values()){this.freeMesh(obj.world);this.freeMesh(obj.atmo);this.freeMesh(obj.cloud);}for(const m of this.ringCache.values())this.freeMesh(m);for(const mesh of this.debrisMeshes)this.freeMesh(mesh);this.debrisMeshes.length=0;this.freeMesh(this.sunSphere);this.freeMesh(this.sunHalo);this.freeMesh(this.ship);this.freeMesh(this.exhaust);this.freeMesh(this.rover);for(const mesh of this.infrastructure.values())this.freeMesh(mesh);this.infrastructure.clear();for(const mesh of this.ruins.values())this.freeMesh(mesh);this.ruins.clear();for(const mesh of this.ecologyMeshes.values())this.freeMesh(mesh);this.ecologyMeshes.clear();this.freeMesh(this.ecologyOrgans.heart);this.freeMesh(this.ecologyOrgans.stomach);for(const mesh of this.interiorMeshes.values())if(mesh)this.freeMesh(mesh);this.interiorMeshes.clear();for(const mesh of this.caveMeshes.values())this.freeMesh(mesh);this.caveMeshes.clear();for(const mesh of this.caveEntranceMeshes.values())this.freeMesh(mesh);this.caveEntranceMeshes.clear();for(const part of [this.avatarParts.body,this.avatarParts.cape,...this.avatarParts.legs,...this.avatarParts.arms,this.avatarParts.staff,this.avatarParts.glow,this.avatarParts.staffGlow])this.freeMesh(part);this.gl.deleteBuffer(this.effectBuffer);this.gl.deleteVertexArray(this.effectVao);for(const p of Object.values(this.p))this.gl.deleteProgram(p);}
 }
 root.Starfall3D={Renderer,V,M,groundHeight,field,evaluateLighting,sampleTerrain:(planet,localDirection)=>ST.sample(planet,localDirection,groundHeight,field,shade,(body,d)=>Renderer.prototype.terrainNormal.call(null,body,d))};
 })(globalThis);

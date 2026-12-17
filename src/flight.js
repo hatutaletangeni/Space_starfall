@@ -287,7 +287,10 @@ function restoreVehicleT15(kind){
 engEnabled=session.scienceSettings?.flightMode==='Engineering';
 engAttitude=['Manual','Hold','Prograde','Retrograde'].includes(session.scienceSettings?.sas)?session.scienceSettings.sas:'Manual';
 if(saved&&saved.seed===GALAXY_SEED&&Array.isArray(saved.position)&&saved.position.length===3&&saved.position.every(Number.isFinite)){
- try{simTime=Number.isFinite(saved.time)&&saved.time>=0&&saved.time<1e13?saved.time:0;galaxy.update(simTime);if(saved.target?.startsWith('catalog-')){const sid=saved.target.replace(/-p\d+(?:-m\d+)?$|\-sun$/,'');const ss=galaxy.byId.get(sid);if(ss)galaxy.activate(ss);}target=(saved.target?.includes(':rock:')?window.StarfallDebrisLW05?.resolveBody(galaxy,saved.target,simTime):galaxy.byId.get(saved.target))||first;galaxy.pinnedSystemId=target.systemId;nearest=(saved.attached?.includes(':rock:')?window.StarfallDebrisLW05?.resolveBody(galaxy,saved.attached,simTime):galaxy.byId.get(saved.attached))||first;
+ try{simTime=Number.isFinite(saved.time)&&saved.time>=0&&saved.time<1e13?saved.time:0;galaxy.update(simTime);for(const id of [saved.attached,saved.target]){
+   if(id?.startsWith('catalog-')&&id.endsWith('-comet'))galaxy.activate(galaxy.byId.get(id.slice(0,-6)));
+  }
+  if(saved.target?.startsWith('catalog-')){const sid=saved.target.replace(/-p\d+(?:-m\d+)?$|\-sun$/,'');const ss=galaxy.byId.get(sid);if(ss)galaxy.activate(ss);}target=(saved.target?.includes(':rock:')?window.StarfallDebrisLW05?.resolveBody(galaxy,saved.target,simTime):galaxy.byId.get(saved.target))||first;galaxy.pinnedSystemId=target.systemId;nearest=(saved.attached?.includes(':rock:')?window.StarfallDebrisLW05?.resolveBody(galaxy,saved.attached,simTime):galaxy.byId.get(saved.attached))||first;
   pos=saved.position.slice();forward=V.norm(saved.forward||forward);up=V.norm(saved.up||up);landed=!!saved.landed&&nearest.landable;
   if(engEnabled&&saved.engineering?.bodyId===nearest.id&&saved.engineering.rM?.length===3&&saved.engineering.vMS?.length===3){const current=shipConfiguredState(),legacyCraft=saved.engineering.craft||{};
    engState={rM:[...saved.engineering.rM],vMS:[...saved.engineering.vMS],craft:FP.shipState({...current,fuelKg:Number.isFinite(legacyCraft.fuelKg)?Math.min(Math.max(0,legacyCraft.fuelKg),vehicleStore.get('ship').stats.fuelCapacityKg):current.fuelKg,temperatureK:Number.isFinite(legacyCraft.temperatureK)?legacyCraft.temperatureK:current.temperatureK})};engBody=nearest.id;
@@ -533,6 +536,16 @@ function placeRoverNearShip(){
   truckForwardVec=Array.isArray(st?.forward)&&st.forward.length===3?V.norm(st.forward):[...shipForwardVec];
   if(Number.isFinite(st?.batteryJ))truckBatteryJ=V.clamp(st.batteryJ,0,44e6);}
 }
+let safetyLine=null;
+function lineDistance(dir){
+ return nearest.radius*Math.acos(V.clamp(V.dot(dir,shipLocal),-1,1));
+}
+$('eva-tether').onclick=()=>{
+ if(!eva||nearest?.kind!=='asteroid'||shipBody!==nearest||!shipLocal||!evaLocal)return;
+ if(safetyLine){safetyLine=null;showToast('Safety line released');return;}
+ if(lineDistance(evaLocal)>45){showToast('Return within 45 units of the ship to attach');return;}
+ safetyLine={bodyId:nearest.id,length:60};showToast('Safety line attached · 60 scene units');
+};
 function exitShip(){
  if(!landed||eva||!nearest?.landable)return;
  shipWalking8e=false;
@@ -557,7 +570,7 @@ function boardShip(transitionKind){
  const check=StarfallShipHatch8ER.boardComplete({landed,eva,truckOccupied,shipBodyPresent:!!shipBody,
   nearShip:V.len(V.sub(pos,ship.position))<=EVA_BOARD_DISTANCE,transitionKind});
  if(!check.ok){showToast(check.reason);return false;}
- eva=false;swimming=false;swimDepthScene=.01;swimVerticalSceneS=0;truckOccupied=false;rampTransition=null;rampLift=0;landed=true;nearest=shipBody;groundLocal=[...shipLocal];pos=[...ship.position];forward=V.norm(ship.forward);up=V.norm(ship.up);vel=[0,0,0];camEye=null;
+ safetyLine=null;eva=false;swimming=false;swimDepthScene=.01;swimVerticalSceneS=0;truckOccupied=false;rampTransition=null;rampLift=0;landed=true;nearest=shipBody;groundLocal=[...shipLocal];pos=[...ship.position];forward=V.norm(ship.forward);up=V.norm(ship.up);vel=[0,0,0];camEye=null;
  hatchCooldown=1.0;walkedSinceExit=0;shipIdleElapsed=0;
  shipWalking8e=true;shipWalkAt8e={x:0,z:29.25,heading:0};
  camMode=0;showToast('8E · Inside expedition vessel · WASD walk through ship · X near bridge to pilot · S to exit aft');
@@ -652,7 +665,7 @@ function engineeringFlight(dt){
    const d=FP.integrateFixed(engState,{...physical,kind:body.kind,landable:body.landable,type:body.type,axis:body.spinAxis},step,{throttle:enginePowered?thr:0,engineHeatW:vehicleStore.get('ship').stats.engineHeatW,powerAvailable:enginePowered,forward:controlDirection,rotationRateRadS:rotationRate,groundHeightM:body.landable?Math.max(0,groundHeight(V.rot(V.norm(engState.rM),body.spinAxis||[0,1,0],-(body.spinAngle||0)),body)*P.SCENE_METERS_PER_UNIT):0});
    if(!back&&d.craft.fuelKg<engState.craft.fuelKg)shipThrusting=true;
    engState={rM:d.rM,vMS:d.vMS,craft:d.craft};engLast=d;steps++;
-   if(d.impact&&body.landable){pos=V.add(body.position,P.vec.mul(d.rM,1/P.SCENE_METERS_PER_UNIT));const ns=surfaceData(body,pos);engineeringTouchdown(ns);return;}
+   if(d.impact&&body.landable&&!body.isComet){pos=V.add(body.position,P.vec.mul(d.rM,1/P.SCENE_METERS_PER_UNIT));const ns=surfaceData(body,pos);engineeringTouchdown(ns);return;}
   }
  }
  if(total>activeDt&&deepVacuum&&!thr){try{const d=FP.coast(engState.rM,engState.vMS,physical.mu,total-activeDt);engState.rM=d.rM;engState.vMS=d.vMS;}catch(e){/* If coast is ill-conditioned, bounded integration is safer than corrupting the ship. */}}
@@ -671,6 +684,11 @@ function engineeringFlight(dt){
   engState.rM=V.mul(V.sub(pos,body.position),P.SCENE_METERS_PER_UNIT);
   engState.vMS=V.mul(vel,P.SCENE_METERS_PER_UNIT);return;
  }
+ if(body.isComet&&altitude<=SHIP_CLEARANCE&&V.len(engState.vMS)>StarfallComets.safeSpeed(body)){
+  engState.vMS=V.mul(ns.dir,2);vel=V.mul(ns.dir,2/P.SCENE_METERS_PER_UNIT);
+  engState.rM=V.mul(ns.dir,(body.radius+ns.height+SHIP_CLEARANCE+.01)*P.SCENE_METERS_PER_UNIT);
+  pos=V.add(body.position,V.mul(engState.rM,1/P.SCENE_METERS_PER_UNIT));showToast('Comet approach too fast · arrest descent');return;
+ }
  if(body.landable&&altitude<=SHIP_CLEARANCE){engineeringTouchdown(ns);return;}
  // No fake atmosphere forces on vacuum moons; existing surface model handles collisions.
 }
@@ -684,6 +702,11 @@ if(saved?.sampler&&saved.seed===GALAXY_SEED){
  try{winch=Sampler.validate(saved.sampler,GALAXY_SEED);Sampler.reconcile(winch,materials8a);}
  catch(e){winchError=e.message;console.warn(winchError);}
 }
+let drops=[],dropFault='';
+if(saved?.drops&&saved.seed===GALAXY_SEED){
+ try{drops=StarfallDropProbe.validate(saved.drops,materials8a,GALAXY_SEED);}
+ catch(e){dropFault=e.message;}
+}
 function probeContext(){
  const ship=vehicleStore.get('ship'),radio=StarfallShipT13.radio({ship,report:engineeringSystemReport.ship});
  const giant=nearest?.type==='Gas Giant'&&!nearest.landable&&!warp&&!landed&&!eva;
@@ -693,6 +716,9 @@ function probeContext(){
   (!ship.state.powerEnabled||engineeringSystemReport.ship?.draws?.instruments>=ship.stats.instrumentsW);
  const latitude=giant?Math.asin(V.clamp(V.dot(V.norm(V.sub(pos,nearest.position)),V.norm(nearest.spinAxis||[0,1,0])),-1,1)):0;
  return {seed:GALAXY_SEED,bodyId:giant?nearest.id:null,giant,speed,height,link,energyJ:ship.state.energyJ,
+  time:simTime,body:nearest,rangeM:radio.rangeScene*P.SCENE_METERS_PER_UNIT,
+  r:giant?V.mul(V.sub(pos,nearest.position),P.SCENE_METERS_PER_UNIT):null,
+  v:V.mul(vel,P.SCENE_METERS_PER_UNIT),
   read:depth=>Sampler.environment(nearest,GALAXY_SEED,latitude,simTime,Math.max(0,height-depth),speed)};
 }
 function commitProbe(next,stock,energyJ){
@@ -710,7 +736,30 @@ function commitProbe(next,stock,energyJ){
  if(energyJ!==undefined)vehicleStore.replaceAll(craft.serialize());
  if(engState)engState.craft.dryMassKg=shipConfiguredState().dryMassKg;
 }
+$('drop-launch').onclick=()=>{
+ const prior=drops;
+ try{
+  if(dropFault)throw Error(dropFault);
+  const q=StarfallDropProbe.launch(drops,materials8a.snapshot(),probeContext());
+  drops=q.history;commitProbe(winch,q.stock,q.energyJ);
+  $('drop-message').textContent='Probe released';
+ }catch(e){drops=prior;$('drop-message').textContent=e.message;}
+ paintProbe();
+};
 function probeTick(dt){
+ const probe=drops.at(-1);
+ if(probe?.phase==='DESCENT'&&!dropFault){
+  const count=probe.received;
+  StarfallDropProbe.tick(probe,dt,probeContext());
+  if(!count&&probe.received){
+   SF.recordDiscovery({id:'probe:'+probe.id+':'+probe.bodyId,name:'Atmospheric descent · '+probe.bodyId,
+    type:'survey',detail:'First telemetry · '+probe.latest.pressurePa.toFixed(2)+' Pa at '+probe.latest.heightM.toFixed(0)+' m'});
+  }
+  if((!count&&probe.received)||probe.phase!=='DESCENT'){
+   if(!saveFlight())showToast('Probe telemetry held in memory · storage unavailable');
+   if(probe.phase!=='DESCENT')showToast(probe.id+' · '+probe.phase+' · '+probe.received+' packets received');
+  }
+ }
  if(winch.active&&!winchError){
   try{
    const next=Sampler.advance(winch,dt,probeContext());
@@ -733,6 +782,12 @@ function paintProbe(){
   'Dynamic pressure '+air.dynamicPa.toFixed(1)+' Pa · Heating '+air.heatFlux.toFixed(1)+' W/m²');
  if(a)lines.push((a.elapsed<4?'Lowering':a.elapsed<8?'Sampling':'Retrieving')+' · '+Math.round(a.depthM||0)+' m · '+Math.round(a.health*100)+'% health · '+Math.ceil(a.energyJ/1000)+' kJ');
  else lines.push(winch.notice||'Winch stowed');
+ $('drop-launch').disabled=!!dropFault||drops.at(-1)?.phase==='DESCENT'||drops.length>=12;
+ $('drop-log').textContent=dropFault||drops.slice().reverse().map(d=>{
+  const r=d.latest,head=d.id+' · '+d.bodyId+' · '+d.phase+' · '+d.received+' packets';
+  const live=d.phase==='DESCENT'?' · '+(d.linked?'linked':'out of contact')+' · '+Math.round(d.energyJ/1000)+' kJ':'';
+  return head+live+(r?'\nLast signal · '+(r.heightM/1000).toFixed(1)+' km · '+r.pressurePa.toFixed(1)+' Pa · '+r.temperatureK.toFixed(0)+' K · '+r.windMS.toFixed(0)+' m/s wind':'');
+ }).join('\n\n')||'No descent records';
  $('sonde-depth').value=a?.depthM||0;
  $('sonde-live').textContent=lines.join('\n');
  $('sonde-deploy').disabled=!!a||!!winchError;
@@ -807,10 +862,10 @@ function finishScan(){const {index,planet}=scan,s=survey(planet);s.scans=s.scans
  const name=scanNames(planet)[index];
  saveSurvey(planet,s);scan=null;$('scan-fill').style.width='0%';const reward=SF.awardOnce('flight:scan:'+surveyKey(planet)+':'+index,25);$('credits').textContent=SF.getCredits().toLocaleString()+' CR';$('scan-note').textContent=name+' acquired.'+(reward?' +25 CR.':'');showToast(name+' survey complete');updateSurveyUI();if(scans.every((_,i)=>s.scans[i]))SF.recordDiscovery({id:'survey:'+surveyKey(planet),type:'survey',name:planet.name,detail:'Complete orbital survey',planet:planet.name,system:planet.system});}
 function updateBodyUI(){const b=nearest||target;
- $('scan-note').textContent=b.landable?'Survey from orbit. Landing requires no scan or confirmation.':'Remote survey only. No landing possible.';$('planet-name').textContent=b.name;$('planet-description').textContent=b.type+' '+b.kind+' / '+b.system+' / '+b.gravity.toFixed(2)+' g';$('system-name').textContent=b.system;$('planet-type').textContent=b.type+(b.kind==='moon'?' moon':'');$('planet-gravity').textContent=b.gravity.toFixed(2)+' g';$('planet-atmosphere').textContent=b.atmosphere;$('day-length').textContent=Math.round(b.spinPeriod)+' s';$('credits').textContent=SF.getCredits().toLocaleString()+' CR';updateSurveyUI();}
+ $('scan-note').textContent=b.landable?'Survey from orbit. Landing requires no scan or confirmation.':'Remote survey only. No landing possible.';$('planet-name').textContent=b.name;$('planet-description').textContent=b.type+' '+b.kind+' / '+b.system+' / '+b.gravity.toFixed(2)+' g';$('system-name').textContent=b.system;$('planet-type').textContent=b.isComet?'Comet · ice nucleus':b.type+(b.kind==='moon'?' moon':'');$('planet-gravity').textContent=b.gravity.toFixed(2)+' g';$('planet-atmosphere').textContent=b.atmosphere;$('day-length').textContent=Math.round(b.spinPeriod)+' s';$('credits').textContent=SF.getCredits().toLocaleString()+' CR';updateSurveyUI();}
 let expandedSystemId=null;function drawChart(){const area=$('destinations'),term=($('chart-search')?.value||'').toLowerCase().trim();area.replaceChildren();let shown=0,matched=0;
  const ranked=[...galaxy.systems].sort((a,b)=>V.len(V.sub(a.position,pos))-V.len(V.sub(b.position,pos)));
- for(const sys of ranked){if(term&&!sys.name.toLowerCase().includes(term)&&!sys.star.type.toLowerCase().includes(term)&&!(sys.phenomenon||'').includes(term)&&!sys.planets.some(p=>p.id.toLowerCase().includes(term)||p.name.toLowerCase().includes(term)||p.type.toLowerCase().includes(term)))continue;
+ for(const sys of ranked){if(term&&!sys.name.toLowerCase().includes(term)&&!sys.star.type.toLowerCase().includes(term)&&!(sys.phenomenon||'').includes(term)&&!sys.comets.some(c=>c.name.toLowerCase().includes(term))&&!sys.planets.some(p=>p.id.toLowerCase().includes(term)||p.name.toLowerCase().includes(term)||p.type.toLowerCase().includes(term)))continue;
   matched++;if(shown>=55)continue;const group=document.createElement('div');group.className='star-system';const header=document.createElement('button');header.className='destination system-head';header.type='button';const dist=V.len(V.sub(pos,sys.position));header.innerHTML='<div class="dest-top"><b></b><span class="distance"></span></div><small></small>';
   header.querySelector('b').textContent='✦ '+sys.name;header.querySelector('.distance').textContent=formatDistance(dist);header.querySelector('small').textContent=sys.star.type+' · '+sys.star.rarity.toUpperCase()+' · '+(sys.dormant?'UNSURVEYED':sys.planets.length+' PLANETS · '+sys.belts.length+' BELTS')+(sys.phenomenon?' · '+sys.phenomenon.toUpperCase():'');group.append(header);
   const sunBtn=document.createElement('button');sunBtn.type='button';sunBtn.className='sun-destination';sunBtn.textContent='◉ PLOT COURSE TO STAR · APPROACH CORONA';sunBtn.onclick=()=>{target=sys.star;galaxy.pinnedSystemId=sys.id;siteWaypoint=null;closeChart();showToast('Stellar approach plotted. The corona is accessible, but dangerous.');};group.append(sunBtn);
@@ -822,6 +877,12 @@ let expandedSystemId=null;function drawChart(){const area=$('destinations'),term
    b.onclick=()=>{target=body;galaxy.pinnedSystemId=body.systemId;siteWaypoint=null;closeChart();showToast('Course plotted to '+body.name+' · G aligns · SHIFT+W enables warp.');};children.append(b);
    for(const moon of body.moons){const m=document.createElement('button');m.className='destination moon-dest'+(target===moon?' active':'');m.type='button';m.innerHTML='<div class="dest-top"><b></b><span class="distance"></span></div><small></small>';
     m.querySelector('b').textContent='◦ '+moon.name;m.querySelector('.distance').textContent=formatDistance(V.len(V.sub(pos,moon.position)));m.querySelector('small').textContent=moon.type.toUpperCase()+' MOON · DAY '+Math.round(moon.spinPeriod)+' s · '+Math.round(moon.radius*2)+' DIAMETER';m.onclick=()=>{target=moon;galaxy.pinnedSystemId=moon.systemId;siteWaypoint=null;closeChart();showToast('Moon waypoint: '+moon.name+'. G to align.');};children.append(m);}
+  }
+  for(const c of sys.comets){
+   const btn=document.createElement('button');btn.type='button';btn.className='destination body-dest';
+   btn.textContent=c.name+' · COMET · '+formatDistance(V.len(V.sub(pos,c.position)))+' · EVA ICE';
+   btn.onclick=()=>{target=c;galaxy.pinnedSystemId=sys.id;siteWaypoint=null;closeChart();showToast('Comet tracked · G to align · Shift+W to approach · C to descend');};
+   children.append(btn);
   }
   group.append(children);area.append(group);shown++;
  }
@@ -880,7 +941,7 @@ const busy=()=>['chart','workbench','field-lab','outpost','observatory','integra
 function isTyping(target){return !!(target?.closest?.('input,textarea,select,[contenteditable=true]'));}
 addEventListener('keydown',ev=>{
  const code=controls.resolve(ev.code)||ev.code;
- if($('sonde-panel').open||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking||isTyping(ev.target)){controls.clear();if(code==='Escape'&&!$('chart').hidden)closeChart();return;}
+ if(document.querySelector('dialog[open]')||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking||isTyping(ev.target)){controls.clear();if(code==='Escape'&&!$('chart').hidden)closeChart();return;}
  if(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','Space','KeyC','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'].includes(code))ev.preventDefault();
  if(ev.code==='Escape'&&interiorState){leaveInterior();return;}
  const mapped=controls.press(ev.code);if(!mapped)return;
@@ -988,7 +1049,7 @@ function pickNearbyAsteroid(clientX,clientY){
  target=body;galaxy.pinnedSystemId=body.systemId;siteWaypoint=null;
  showToast('ASTEROID ACQUIRED · '+body.name+' · G ALIGN · APPROACH AND TOUCH DOWN');return true;
 }
-canvas.addEventListener('pointerdown',ev=>{if($('sonde-panel').open||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking)return;dragging=true;dragButton=ev.button;lastX=ev.clientX;lastY=ev.clientY;dragTravel=0;canvas.setPointerCapture(ev.pointerId);});
+canvas.addEventListener('pointerdown',ev=>{if(document.querySelector('dialog[open]')||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking)return;dragging=true;dragButton=ev.button;lastX=ev.clientX;lastY=ev.clientY;dragTravel=0;canvas.setPointerCapture(ev.pointerId);});
 canvas.addEventListener('pointermove',ev=>{if(!dragging||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking)return;const rawDx=V.clamp(ev.clientX-lastX,-100,100),rawDy=V.clamp(ev.clientY-lastY,-100,100),{dx,dy}=controls.signedDrag(rawDx,rawDy);dragTravel+=Math.abs(dx)+Math.abs(dy);lastX=ev.clientX;lastY=ev.clientY;
  // EVA uses an independent full-range view pitch. Dragging upward looks at the sky;
  // the rover/ship camera keeps its original behavior and control sensitivity.
@@ -997,7 +1058,7 @@ canvas.addEventListener('pointermove',ev=>{if(!dragging||busy()||!$('launch-dial
 });
 canvas.addEventListener('pointerup',ev=>{if(dragButton===0&&dragTravel<7)window.StarfallEngineering7AUI?.refreshRegistry?.();const selected=dragButton===0&&dragTravel<7&&window.StarfallAssetUI7A1?.pickWorld({...lastPickingCamera,fov:renderer.fov},canvas,ev.clientX,ev.clientY,assetPickCandidates());if(!selected&&!truckOccupied&&!eva&&!landed&&dragButton===0&&dragTravel<7){if(!pickNearbyAsteroid(ev.clientX,ev.clientY))pickActualStar(ev.clientX,ev.clientY);}dragging=false;});canvas.addEventListener('pointercancel',()=>dragging=false);
 canvas.addEventListener('wheel',ev=>{ev.preventDefault();if(!eva&&!shipWalking8e&&camMode===0)camDistance=V.clamp(camDistance*Math.exp(ev.deltaY*.0013),90,400);},{passive:false});
-document.querySelectorAll('[data-control]').forEach(btn=>{const code=btn.dataset.control;btn.addEventListener('pointerdown',ev=>{if($('sonde-panel').open||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking)return;ev.preventDefault();controls.touchDown(code);btn.setPointerCapture(ev.pointerId);});for(const kind of ['pointerup','pointercancel','lostpointercapture'])btn.addEventListener(kind,()=>controls.touchUp(code));});
+document.querySelectorAll('[data-control]').forEach(btn=>{const code=btn.dataset.control;btn.addEventListener('pointerdown',ev=>{if(document.querySelector('dialog[open]')||busy()||!$('launch-dialog').hidden||window.StarfallAssetUI7A1?.blocking)return;ev.preventDefault();controls.touchDown(code);btn.setPointerCapture(ev.pointerId);});for(const kind of ['pointerup','pointercancel','lostpointercapture'])btn.addEventListener(kind,()=>controls.touchUp(code));});
 function surfaceData(body,point){const direction=V.norm(V.sub(point,body.position));const surfaceDirection=V.rot(direction,body.spinAxis||[0,1,0],-(body.spinAngle||0));return{dir:direction,height:body.landable?groundHeight(surfaceDirection,body):0,distance:V.len(V.sub(point,body.position))};}
 function stage(alt,body){if(interiorState)return interiorState.kind==='cave'?'SUBTERRANEAN CAVE':'RUIN INTERIOR';if(truckOccupied)return 'SURFACE TRUCK';if(eva)return swimming?'UNDERWATER EVA':'SURFACE EVA';if(landed)return 'TOUCHDOWN';if(warp)return 'INTERSTELLAR WARP';if(!body)return 'INTERSTELLAR SPACE';if(!body.landable&&alt<750)return body.type==='Gas Giant'?'CLOUD DECK':'DEBRIS FIELD';if(alt<30)return 'FINAL DESCENT';if(alt<200)return 'LOW ATMOSPHERE';if(alt<680&&body.kind==='planet')return 'ATMOSPHERIC ENTRY';if(alt<2400)return 'ORBITAL APPROACH';return 'DEEP SPACE';}
 function saveFlight(extra={}){
@@ -1005,7 +1066,7 @@ function saveFlight(extra={}){
   physical8a.setSurface(START_TRUCK,truckBody.id,truckLocal,{batteryJ:truckBatteryJ,lights:truckLights,cargoKg:truckCargo,forward:truckForwardVec});
  if(roverBody&&roverLocal&&physical8a.get(START_ROVER)?.location?.bodyId===roverBody.id)
   physical8a.setSurface(START_ROVER,roverBody.id,roverLocal,{forward:roverForwardVec});
- const ship=shipWorldState(),body=ship.body||nearest,radial=body?V.norm(V.sub(ship.position,body.position)):[0,1,0];return SF.save({t02Paid8I:JSON.parse(JSON.stringify(t02Paid8I)),terraformWorlds8j:JSON.parse(JSON.stringify(terraformWorlds8j)),physical8a:physical8a.serialize(),materials8a:materials8a.snapshot(),logisticsOrders8h:logisticsOrders8h.snapshot(),logisticsRoutes8h:logisticsRoutes8h.snapshot(),logisticsOffworldManifests8h:offworldManifests8h.snapshot(),logisticsConveyorPackets8h:conveyorPackets8h.snapshot(),logisticsPressureGasPackets8h:pressureGasPackets8h.snapshot(),chemicalGasOutput8h:chemicalGasOutput8h.snapshot(),chemicalGasInput8h:chemicalGasInput8h.snapshot(),logisticsEnergyReceipts8h:JSON.parse(JSON.stringify(logisticsEnergyReceipts8h)),logisticsPickupReceipts8h:JSON.parse(JSON.stringify(logisticsPickupReceipts8h)),vehicleAssembly8g:vehicleAssembly8g.snapshot(),resources8c:resources8c.serialize(),asteroidMiningLW07:asteroidMiningLW07.snapshot(),asteroidImpactsLW07:impactsLW07.serialize(),atmosphere8g:atmosphere8g.snapshot(),mining8d:mining8d.snapshot(),refinery8e:refinery8e.snapshot(),industrialPlant8e:industrialPlant8e.snapshot(),industrialJob8e:JSON.parse(JSON.stringify(industrialJob8e)),factory8f:factory8f.snapshot(),transformations8e:transformation8e.snapshot(),modularShip8e:modularShip8e.snapshot(),lifeSupport8e:lifeSupport8e,engineeringVehicles:vehicleStore.serialize(),flightGalaxy:{sampler:winch,shipCargo8b:cargo8b,shipWalk8e:shipWalkAt8e,seed:GALAXY_SEED,time:simTime,position:(eva?ship.position:pos).map(v=>+v.toFixed(3)),forward:eva?ship.forward:forward,up:eva?ship.up:up,target:target.id,attached:body?.id||null,groundDirection:landed?radial:null,landed,engineering:engEnabled&&engState?{bodyId:engBody,rM:engState.rM,vMS:engState.vMS,craft:engState.craft}:null,roverPose:roverBody&&roverLocal?{bodyId:roverBody.id,local:roverLocal,forward:roverForwardVec}:null,shipDockT13:shipDockT13,truckPose:truckBody&&truckLocal?{bodyId:truckBody.id,local:truckLocal,forward:truckForwardVec,batteryJ:truckBatteryJ,lights:truckLights,cargo:truckCargo,chargeReadyAtS:truckChargeReadyAtS,shoreCrawl8er:truckShoreCrawl8ER,roverChargeReadyAtS:localRoverChargeReadyAtS,roverPortTemperatureK:localRoverPortTemperatureK,fieldServiceT12:localServiceT12,recovery:winch7d}:null},...extra});}
+ const ship=shipWorldState(),body=ship.body||nearest,radial=body?V.norm(V.sub(ship.position,body.position)):[0,1,0];return SF.save({t02Paid8I:JSON.parse(JSON.stringify(t02Paid8I)),terraformWorlds8j:JSON.parse(JSON.stringify(terraformWorlds8j)),physical8a:physical8a.serialize(),materials8a:materials8a.snapshot(),logisticsOrders8h:logisticsOrders8h.snapshot(),logisticsRoutes8h:logisticsRoutes8h.snapshot(),logisticsOffworldManifests8h:offworldManifests8h.snapshot(),logisticsConveyorPackets8h:conveyorPackets8h.snapshot(),logisticsPressureGasPackets8h:pressureGasPackets8h.snapshot(),chemicalGasOutput8h:chemicalGasOutput8h.snapshot(),chemicalGasInput8h:chemicalGasInput8h.snapshot(),logisticsEnergyReceipts8h:JSON.parse(JSON.stringify(logisticsEnergyReceipts8h)),logisticsPickupReceipts8h:JSON.parse(JSON.stringify(logisticsPickupReceipts8h)),vehicleAssembly8g:vehicleAssembly8g.snapshot(),resources8c:resources8c.serialize(),asteroidMiningLW07:asteroidMiningLW07.snapshot(),asteroidImpactsLW07:impactsLW07.serialize(),atmosphere8g:atmosphere8g.snapshot(),mining8d:mining8d.snapshot(),refinery8e:refinery8e.snapshot(),industrialPlant8e:industrialPlant8e.snapshot(),industrialJob8e:JSON.parse(JSON.stringify(industrialJob8e)),factory8f:factory8f.snapshot(),transformations8e:transformation8e.snapshot(),modularShip8e:modularShip8e.snapshot(),lifeSupport8e:lifeSupport8e,engineeringVehicles:vehicleStore.serialize(),flightGalaxy:{sampler:winch,drops,tetherBody:safetyLine?.bodyId||null,shipCargo8b:cargo8b,shipWalk8e:shipWalkAt8e,seed:GALAXY_SEED,time:simTime,position:(eva?ship.position:pos).map(v=>+v.toFixed(3)),forward:eva?ship.forward:forward,up:eva?ship.up:up,target:target.id,attached:body?.id||null,groundDirection:landed?radial:null,landed,engineering:engEnabled&&engState?{bodyId:engBody,rM:engState.rM,vMS:engState.vMS,craft:engState.craft}:null,roverPose:roverBody&&roverLocal?{bodyId:roverBody.id,local:roverLocal,forward:roverForwardVec}:null,shipDockT13:shipDockT13,truckPose:truckBody&&truckLocal?{bodyId:truckBody.id,local:truckLocal,forward:truckForwardVec,batteryJ:truckBatteryJ,lights:truckLights,cargo:truckCargo,chargeReadyAtS:truckChargeReadyAtS,shoreCrawl8er:truckShoreCrawl8ER,roverChargeReadyAtS:localRoverChargeReadyAtS,roverPortTemperatureK:localRoverPortTemperatureK,fieldServiceT12:localServiceT12,recovery:winch7d}:null},...extra});}
 function checkStarCollision(from,to){const segment=V.sub(to,from),den=V.dot(segment,segment);if(den===0)return null;
  for(const sys of galaxy.nearbySystems(V.mul(V.add(from,to),.5),Math.sqrt(den)*.5+2.5e7)){const center=V.sub(sys.position,from),t=V.clamp(V.dot(center,segment)/den,0,1),point=V.add(from,V.mul(segment,t)),gap=V.len(V.sub(point,sys.position));if(gap<sys.star.radius*1.008){return{sys,point};}}
  return null;
@@ -1034,7 +1095,7 @@ function refreshAsteroidActors(force=false){
 function nearestBodyAt(point){
  const current=galaxy.nearestBody(point);let body=current.planet||first,alt=Number.isFinite(current.alt)?current.alt:Infinity;
  if(landed&&nearest?.kind==='asteroid'){
-  const refreshed=window.StarfallDebrisLW05?.refreshBody(galaxy,nearest,simTime);
+  const refreshed=nearest.isComet||window.StarfallDebrisLW05?.refreshBody(galaxy,nearest,simTime);
   if(refreshed){body=nearest;alt=V.len(V.sub(point,body.position))-body.radius;}
  }
  const D=window.StarfallDebrisLW05;
@@ -1043,8 +1104,14 @@ function nearestBodyAt(point){
   const candidate=D.bodyFromRock(rock);if(candidate){body=candidate;alt=gap;}
  }
  if(!landed&&target?.kind==='asteroid'&&D){
-  const refreshed=D.refreshBody(galaxy,target,simTime);
+  const refreshed=target.isComet||D.refreshBody(galaxy,target,simTime);
   if(refreshed){const gap=V.len(V.sub(point,target.position))-target.radius;if(gap<alt){body=target;alt=gap;}}
+ }
+ if(!landed)for(const sys of galaxy.nearbySystems(point,2e6)){
+  for(const c of sys.comets){
+   const gap=V.len(V.sub(point,c.position))-c.radius;
+   if(gap<alt&&gap<75000){body=c;alt=gap;}
+  }
  }
  return{planet:body,alt};
 }
@@ -1054,8 +1121,8 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
  let attached=landed?nearest:(nearest&&V.len(V.sub(pos,nearest.position))<nearest.radius+75000?nearest:null);
  const previousCenter=attached?[...attached.position]:null,oldSpin=attached?.spinAngle||0;
  galaxy.update(simTime);planetaryClimateTick8J();galaxy.hydrateNear(pos,galaxy.byId.get(target.systemId));
- if(attached?.kind==='asteroid')window.StarfallDebrisLW05?.refreshBody(galaxy,attached,simTime);
- if(target?.kind==='asteroid')window.StarfallDebrisLW05?.refreshBody(galaxy,target,simTime);
+ if(attached?.kind==='asteroid'&&!attached.isComet)window.StarfallDebrisLW05?.refreshBody(galaxy,attached,simTime);
+ if(target?.kind==='asteroid'&&!target.isComet)window.StarfallDebrisLW05?.refreshBody(galaxy,target,simTime);
  refreshAsteroidActors();
  if(attached){
   if(landed){
@@ -1198,7 +1265,13 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
   }
   const weather=window.StarfallMeteorologyLW03?.cell(nearest,evaLocal||[0,1,0],simTime,GALAXY_SEED),windResistance=weather?.vacuum?1:Math.max(.52,1-(weather?.windMS||0)/185);
   if(walk){const right=V.norm(V.cross(evaForward,radial)),step=walk*dt*(swimming?2.4:((keys.has('ShiftLeft')||keys.has('ShiftRight'))?7.1:3.7))*windResistance,angle=step/Math.max(nearest.radius+groundHeight(evaLocal||V.rot(radial,nearest.spinAxis||[0,1,0],-(nearest.spinAngle||0)),nearest)+EVA_HEIGHT,1);
-   const nextDir=V.norm(V.rot(radial,right,-angle));evaForward=V.norm(V.rot(evaForward,right,-angle));evaLocal=V.rot(nextDir,nearest.spinAxis||[0,1,0],-(nearest.spinAngle||0));
+   const nextDir=V.norm(V.rot(radial,right,-angle));
+   if(safetyLine?.bodyId===nearest.id&&shipLocal){
+    const proposed=V.rot(nextDir,nearest.spinAxis||[0,1,0],-(nearest.spinAngle||0));
+    const distance=lineDistance(proposed);
+    if(distance>safetyLine.length&&distance>lineDistance(evaLocal)){vertical=0;vel=[0,0,0];return;}
+   }
+   evaForward=V.norm(V.rot(evaForward,right,-angle));evaLocal=V.rot(nextDir,nearest.spinAxis||[0,1,0],-(nearest.spinAngle||0));
    pos=V.add(nearest.position,V.mul(nextDir,nearest.radius+(swimming?water.surfaceHeightScene-swimDepthScene:groundHeight(evaLocal,nearest)+EVA_HEIGHT)));up=nextDir;
    walkedSinceExit+=Math.abs(step);
   }
@@ -1227,6 +1300,7 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
    pos=V.add(nearest.position,V.mul(ns.dir,nearest.radius+ns.height+SHIP_CLEARANCE));vertical=0;warp=false;return;}}
  if(yaw||pitch||roll)rotate(yaw*dt*1.27,pitch*dt*.98,roll*dt*1.03);
  if(nearest.landable&&altitude<120&&vertical<-1&&!keys.has('Space'))landingCapture=nearest.id;
+ if(nearest.isComet&&altitude<26&&!keys.has('Space'))landingCapture=nearest.id;
  if(altitude>180||keys.has('Space')||landingCapture!==nearest.id)landingCapture=null;
  const boost=keys.has('ShiftLeft')||keys.has('ShiftRight'),thrust=keys.has('KeyW'),brake=keys.has('KeyS');
  const toTarget=V.sub(target.position,pos),range=V.len(toTarget),desiredStop=target.kind==='star'?target.radius*1.24:target.kind==='asteroid'?Math.max(180,target.radius*2.8):Math.max(125000,target.radius*38);
@@ -1234,7 +1308,7 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
  solarWarning=starDist<starRadius*.95;
  heat=V.clamp(heat+(solarWarning?Math.max(0,1.9-(starDist+starRadius)/starRadius)*27*dt:-13*dt),0,100);
  const canWarp=boost&&thrust&&altitude>2600&&range>desiredStop&&starDist>starRadius*.06&&(!nearest||altitude>nearest.radius*2.5);
- if(canWarp){engState=null;engBody=null;warp=true;const speed=Math.min(9e9,Math.max(220000,range*.27));const step=Math.min(range-desiredStop,speed*dt);const to=V.add(pos,V.mul(forward,step));const hit=checkStarCollision(pos,to);
+ if(canWarp){engState=null;engBody=null;warp=true;const speed=Math.min(9e9,Math.max(220000,range*.27));const step=Math.min(range-desiredStop,speed*dt);const to=V.add(pos,V.mul(target.isComet&&V.dot(forward,V.norm(toTarget))>.9?V.norm(toTarget):forward,step));const hit=checkStarCollision(pos,to);
   if(hit){const outside=V.norm(V.sub(hit.point,hit.sys.position)),safe=V.add(hit.sys.position,V.mul(outside,hit.sys.star.radius*1.008));pos=safe;vel=[0,0,0];warp=false;showToast('PHOTOSPHERE CONTACT · warp interrupted');}
   else{pos=to;vel=[0,0,0];}
   return;
@@ -1246,9 +1320,10 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
  shipThrusting=thrust;
  if(thrust)vel=V.add(vel,V.mul(forward,accel*(boost?1.55:1)*dt));if(brake)vel=V.add(vel,V.mul(forward,-accel*.74*dt));
  if(keys.has('Space'))vel=V.add(vel,V.mul(radial,accel*.6*dt));if(keys.has('KeyC'))vel=V.add(vel,V.mul(radial,-accel*.5*dt));
+ if(nearest.isComet&&altitude<120&&!keys.has('Space'))vel=V.mul(vel,Math.exp(-dt*1.6));
  const atmos=nearest.kind==='planet'&&nearest.landable?1-V.clamp((altitude-250)/950,0,1):0;
  vel=V.mul(vel,Math.exp(-(.025+atmos*.26+(altitude<80&&nearest.landable?.31:0))*dt));
- if(altitude<950&&nearest.landable)vel=V.add(vel,V.mul(radial,-nearest.gravity*11*dt));
+ if(altitude<950&&nearest.landable&&!nearest.isComet)vel=V.add(vel,V.mul(radial,-nearest.gravity*11*dt));
  // Assisted approach brakes in the envelope. Engineering retains its SI integrator.
  if(nearest.type==='Gas Giant'&&altitude<350){
   const rho=FP.atmosphere(P.bodyProfile(nearest),Math.max(0,altitude)*P.SCENE_METERS_PER_UNIT).densityKgM3;
@@ -1264,7 +1339,7 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
  // Once a descending ship enters its final approach corridor, aerodynamic control
  // stabilizes horizontal drift and keeps actual vertical flight continuous to terrain.
  if(landingCapture===nearest.id&&altitude<135&&!keys.has('Space')){
-  const sink=altitude<14?4.6:altitude<50?7.5:altitude<110?13:20;
+  const sink=nearest.isComet&&altitude<15?StarfallComets.safeSpeed(nearest)*.75:altitude<14?4.6:altitude<50?7.5:altitude<110?13:20;
   const lateral=V.sub(vel,V.mul(radial,V.dot(vel,radial)));
   vel=V.add(V.mul(lateral,Math.exp(-dt*2.4)),V.mul(radial,-sink));
  }
@@ -1277,6 +1352,10 @@ function updatePhysics(dt){if(busy()||document.hidden)return;
  }
  if(!nearest.landable&&altitude<120){pos=V.add(nearest.position,V.mul(ns.dir,nearest.radius+120));vel=V.mul(ns.dir,90);if(altitude<20)showToast(nearest.type==='Shattered'?'Shattered world: unstable debris · no safe touchdown':'Gas giant: no solid surface · explore its moons');return;}
  if(nearest.landable&&altitude<66){const t=1-Math.max(0,altitude)/66,tangent=V.sub(forward,V.mul(ns.dir,V.dot(forward,ns.dir)));let d=V.len(tangent)>.05?V.norm(tangent):V.norm(V.cross(ns.dir,[1,0,0]));forward=V.norm(V.mix(forward,d,Math.min(.085,dt*2.3)*t));const upright=V.sub(ns.dir,V.mul(forward,V.dot(ns.dir,forward)));if(V.len(upright)>.03)up=V.norm(V.mix(up,V.norm(upright),Math.min(.085,dt*2.3)*t));}
+ if(nearest.isComet&&altitude<=7.5&&V.len(vel)>StarfallComets.safeSpeed(nearest)){
+  pos=V.add(nearest.position,V.mul(ns.dir,nearest.radius+ns.height+9));
+  vel=V.mul(ns.dir,2);landingCapture=null;showToast('Comet contact too fast · brake and descend slowly');return;
+ }
  if(nearest.landable&&altitude<=7.5){
   groundLocal=V.rot(ns.dir,nearest.spinAxis||[0,1,0],-(nearest.spinAngle||0));
   pos=V.add(nearest.position,V.mul(ns.dir,nearest.radius+ns.height+SHIP_CLEARANCE));landed=true;landingCapture=null;vel=[0,0,0];up=ns.dir;let tangent=V.sub(forward,V.mul(up,V.dot(forward,up)));if(V.len(tangent)<.05)tangent=V.cross([0,1,0],up);forward=V.norm(tangent);
@@ -1359,7 +1438,7 @@ function cameraState(dt){
  const aim=cockpit?V.add(pos,V.mul(cf,200)):V.add(pos,V.mul(camUp,4));
  // No interpolation in world space while standing on a spinning/orbiting planet:
  // that would drag the view underground during 10x and 100x acceleration.
- if(!camEye||landed||altitude<70||warp||V.len(V.sub(camEye,desired))>200000)camEye=[...desired];
+ if(!camEye||landed||nearest?.isComet||altitude<70||warp||V.len(V.sub(camEye,desired))>200000)camEye=[...desired];
  else camEye=V.mix(camEye,desired,1-Math.exp(-dt*11));
  if(nearest?.landable&&altitude<Math.max(380,camDistance*2)){
   const ground=surfaceData(nearest,camEye),clearance=nearest.radius+ground.height+(cockpit?4:Math.max(13,camDistance*.18));
@@ -1375,6 +1454,10 @@ function refreshHUD(dt){hudClock+=dt;if(hudClock<.16)return;hudClock=0;
  const hint=$('control-live-hint');if(hint){const codes=controls.settings.bindings;const short=k=>String(k||'—').replace(/^Key/,'').replace(/^Digit/,'').replace(/^Arrow/,'ARROW ').replace('ShiftLeft','SHIFT').replace('Space','SPACE');
   const mode=shipWalking8e?'SHIP INTERIOR':interiorState?(interiorState.kind==='cave'?'CAVE':'RUIN INTERIOR'):truckOccupied?'TRUCK':eva?'EVA':landed?'LANDED SHIP':'SHIP';const word=mode==='SHIP'?'thrust / brake':mode==='LANDED SHIP'?'drive / reverse':'forward / reverse';
   const text=mode+' · '+short(codes.thrust)+' / '+short(codes.brake)+' '+word+' · '+short(codes.turnLeft)+' / '+short(codes.turnRight)+' turn'+(truckOccupied&&controls.settings.roverSteerInvert?' (INVERTED)':'')+' · MOUSE Y '+(controls.settings.lookInvertY?'INVERTED':'NORMAL')+(controls.settings.flightPitchInvert&&mode==='SHIP'?' · FLIGHT PITCH INVERTED':'')+' · CONTROLS ⚙ TO CUSTOMIZE';if(hint.textContent!==text)hint.textContent=text;
+ }
+if(eva&&nearest.kind==='asteroid'&&evaLocal&&shipLocal){
+  $('eva-tether').textContent=safetyLine?'Release safety line':'Attach safety line';
+  $('eva-line-info').textContent='Gravity '+(nearest.gravity*9.80665).toFixed(3)+' m/s² · '+lineDistance(evaLocal).toFixed(1)+(safetyLine?' / 60 units · tethered':' units from ship');
  }
 const body=nearest||target,phase=solarWarning?'STELLAR CORONA':stage(altitude,body);$('phase-top').textContent='EXPEDITION / '+phase;$('flight-state').textContent=phase;$('mode-text').textContent=truckOccupied?'TRUCK':eva?'EVA':solarWarning?'CORONA':warp?'WARP':landed?'SURFACE':altitude<650?'ATMOSPHERE':altitude<2500?'ORBIT':'FREE FLIGHT';
  $('speed-text').textContent=warp?'FTL CRUISE':V.len(vel).toFixed(0)+' u/s';$('alt-text').textContent=formatDistance(Math.max(0,altitude));$('vertical-text').textContent=vertical.toFixed(0)+' u/s';$('star-count').textContent=renderer.starPoints.toLocaleString();$('body-count').textContent=renderer.renderedBodies+' / '+galaxy.allWorlds.length;$('system-count').textContent=String(galaxy.systems.length);$('coordinates').textContent=pos.map(n=>Math.round(n/1e6)).join(' / ')+' Mu';$('fps-text').textContent=Math.round(fps);$('effects-count').textContent=(renderer.effectsRendered||0).toLocaleString();$('time-scale').textContent=timeScale+'×';$('lighting-state').textContent=renderer.daylightLabel||'—';$('floodlights-state').textContent=headlights?'ON':'OFF';
@@ -1426,6 +1509,7 @@ function updateDebrisHazards(now){
   vehicleStore.update('ship',{...previous,health:Math.max(0,previous.health-Math.min(.12,.02+V.len(vel)*.00015))});
  }
 }
+let fpsStamp=performance.now();
 function loop(now){const dt=Math.min(Math.max((now-lastTime)/1000,0),.04),perf=window.StarfallIntegration,started=perf?.enabled?performance.now():0;lastTime=now;
  if(graphicsLost){requestAnimationFrame(loop);return;}
  shipThrusting=false;
@@ -1440,8 +1524,18 @@ function loop(now){const dt=Math.min(Math.max((now-lastTime)/1000,0),.04),perf=w
   const column=nearest?.type==='Gas Giant'&&altitude<400?probeContext().read(0):null;
   renderer.render({camera,giantColumn:column,shipThrusting:shipThrusting&&!warp&&!landed&&!eva&&!truckOccupied&&!shipWalking8e,shipBoost:!engEnabled&&(keys.has("ShiftLeft")||keys.has("ShiftRight")),swimming:swimming&&swimDepthScene>=.001,weather:!interiorState&&nearest?.landable&&altitude<600?StarfallEvents.evaluate(nearest,V.rot(V.norm(V.sub(pos,nearest.position)),nearest.spinAxis||[0,1,0],-(nearest.spinAngle||0)),simTime,GALAXY_SEED):null,position:pos,viewerPosition:pos,shipPosition:ship.position,hidePlayerShip:shipWalking8e||camMode===1&&!eva&&!truckOccupied,shipWalkInterior:shipWalking8e,hidePlayerTruck:camMode===1&&truckOccupied,lightPosition:eva?pos:ship.position,headlampForward:eva?evaForward:forward,shipForward:eva?ship.forward:forward,shipUp:eva?ship.up:up,roverPosition:rover?.position||null,roverForward:rover?.forward||null,roverUp:rover?.up||null,truckPosition:truckWorldState()?.position||null,truckForward:truckWorldState()?.forward||null,truckUp:truckWorldState()?.up||null,miningRig8D:!!mining8d.active&&miningContext8D().truckPresent,extraRovers:window.StarfallLaunchUI?.sceneRovers()||[],satellites:window.StarfallLaunchUI?.sceneSatellites()||[],rockets:window.StarfallLaunchUI?.sceneRockets()||[],avatarBase:shipWalking8e&&camMode!==1?shipWalkWorld8E(-1.0):eva&&!truckOccupied&&!interiorState?portraitBase:null,
  avatarUp:shipWalking8e?ship.up:rad,avatarForward:shipWalking8e?shipWalkHeading8E():evaForward,avatarWalking:!!(rampTransition||roverExitMove||keys.has('KeyW')||keys.has('KeyS')||keys.has('ArrowUp')||keys.has('ArrowDown')),avatarSpeed:keys.has('ShiftLeft')||keys.has('ShiftRight')?1.7:1,avatarDelta:dt,nearest,altitude,impactEvent:currentImpactEvent,headlights,infrastructure:window.StarfallOutpostUI?.scene()||[],ruins:window.StarfallRuinsUI?.scene()||[],ecology:!interiorState?(window.StarfallEcologyUI?.scene()||[]):[],interior:interiorState?(()=>{const site=interiorState.site,body=nearest,worldUp=V.rot(site.local,body.spinAxis||[0,1,0],body.spinAngle||0);return{kind:interiorState.kind||'ruin',siteId:site.id,tier:site.tier,site,position:V.add(body.position,V.mul(worldUp,body.radius+site.height)),up:worldUp,forward:V.rot(V.mul(interiorState.basis.forward,-1),body.spinAxis||[0,1,0],body.spinAngle||0)};})():null});window.StarfallImagingUI7F?.tick?.(dt*timeScale);if(renderer.terrainDebugEnabled&&now-(window.__terrainDebugAt||0)>260){window.__terrainDebugAt=now;const d=renderer.terrainDiagnostics();const tag=$('terrain-debug');if(tag){tag.hidden=false;tag.textContent='TERRAIN / FIXED TILES\n'+JSON.stringify(d,null,2);}}else if(!renderer.terrainDebugEnabled){const tag=$('terrain-debug');if(tag&&!tag.hidden)tag.hidden=true;}
- if(started)perf.recordFrame(now,performance.now()-started,afterUpdate-started,renderer,galaxy,simTime,timeScale);frames++;frameClock+=dt;
-  if(frameClock>2.4){fps=frames/frameClock;frames=0;frameClock=0;if(fps<38&&renderer.pixelRatio>.7){renderer.pixelRatio=Math.max(.7,renderer.pixelRatio-.12);renderer.resize();}else if(fps>56&&renderer.pixelRatio<renderer.dprTarget){renderer.pixelRatio=Math.min(renderer.dprTarget,renderer.pixelRatio+.1);renderer.resize();}}
+ StarfallFrameTrial.frame(now,renderer);
+ if($('visual-panel').open){
+  $('visual-report').textContent=renderer.outputMode+' · '+canvas.width+' × '+canvas.height;
+  if(pendingShot){
+   pendingShot=false;
+   const url=canvas.toDataURL('image/png');
+   $('view-shot').src=url;$('view-download').href=url;
+   $('view-shot').hidden=$('view-download').hidden=false;
+  }
+ }
+ if(started)perf.recordFrame(now,performance.now()-started,afterUpdate-started,renderer,galaxy,simTime,timeScale);frames++;frameClock=(now-fpsStamp)/1000;
+  if(frameClock>2.4){fps=frames/frameClock;frames=0;frameClock=0;fpsStamp=now;if(fps<38&&renderer.pixelRatio>.7){renderer.pixelRatio=Math.max(.7,renderer.pixelRatio-.12);renderer.resize();}else if(fps>56&&renderer.pixelRatio<renderer.dprTarget){renderer.pixelRatio=Math.min(renderer.dprTarget,renderer.pixelRatio+.1);renderer.resize();}}
   window.StarfallAssetUI7A1?.tick();if(window.StarfallAssetUI7A1?.hasWorldSelection&&now-lastAssetHighlightAt>160){lastAssetHighlightAt=now;window.StarfallAssetUI7A1.syncHighlight({...camera,fov:renderer.fov},canvas,assetPickCandidates());}refreshHUD(dt);if(now-lastSave>4000){lastSave=now;saveFlight();}
  }catch(e){console.error('Starfall frame failed:',e);$('status-text').textContent='GRAPHICS / FLIGHT ERROR: '+String(e.message).slice(0,85);}requestAnimationFrame(loop);}
 canvas.addEventListener('webglcontextlost',event=>{
@@ -1457,7 +1551,52 @@ canvas.addEventListener('webglcontextrestored',()=>{
   showToast('Graphics restored');
  }catch(error){console.error(error);showToast('Graphics recovery failed · reload to restore your save');}
 });
+const graphics=$('visual-mode');
+$('visual-resolution').appendChild($('render-cap').parentElement);
+try{
+ const mode=localStorage.getItem('starfall-optics');
+ if(['classic','balanced','cinema'].includes(mode))graphics.value=mode;
+}catch{}
+graphics.onchange=()=>{
+ applyResolution();
+ try{localStorage.setItem('starfall-optics',graphics.value);}catch{}
+};
+$('visual-open').onclick=()=>{controls.clear();$('visual-panel').showModal();};
+$('visual-close').onclick=()=>$('visual-panel').close();
+let pendingShot=false;
+$('view-take').onclick=()=>{pendingShot=true;};
+const guide=[
+ 'Use Mission → Navigate → Star Chart. Pick a system, expand it and select a destination. The course label shows distance.',
+ 'Align with G. Hold W for thrust, S to brake, or Shift and W for warp in open space. V switches between the cockpit and chase camera.',
+ 'Release boost on approach. Descend with C and climb with Space. After touchdown, the crew ramp opens for EVA. Walk back up the ramp to board.',
+ 'Search the chart for comet. Use the EVA multitool spectrometer after landing. Extract ice beside the surveyed deposit and carry the pouch back to the ship.',
+ 'At a gas giant, coast 120–200 km above the clouds. Open Mission → Explore → Atmospheric Probe to check hardware, radio and power.',
+ 'Open Mission → Records for backups and the field manual. Replay this guide any time from Navigate.'
+];
+let guideIndex=0;
+function showGuide(){
+ $('guide-count').textContent=(guideIndex+1)+' / '+guide.length;
+ $('guide-body').textContent=guide[guideIndex];
+ $('guide-back').disabled=guideIndex===0;
+ $('guide-next').textContent=guideIndex===guide.length-1?'Finish':'Next';
+}
+$('guide-open').onclick=()=>{controls.clear();guideIndex=0;showGuide();$('guide-panel').showModal();};
+$('guide-next').onclick=()=>{if(guideIndex===guide.length-1)$('guide-panel').close();else{guideIndex++;showGuide();}};
+$('guide-back').onclick=()=>{guideIndex=Math.max(0,guideIndex-1);showGuide();};
+$('guide-skip').onclick=()=>$('guide-panel').close();
+const visualPresets={low:['classic','0.75'],medium:['classic','1'],high:['balanced','1.4'],ultra:['cinema','2']};
+$('visual-preset').onchange=()=>{
+ const preset=visualPresets[$('visual-preset').value];
+ if(!preset)return;
+ graphics.value=preset[0];$('render-cap').value=preset[1];
+ graphics.onchange();resolution.onchange();
+};
 function applyResolution(){
+ const selected=Object.keys(visualPresets).find(k=>visualPresets[k][0]===graphics.value&&visualPresets[k][1]===$('render-cap').value);
+ $('visual-preset').value=selected||'custom';
+ renderer.economy=selected==='low';
+ renderer.quality=graphics.value;
+ if(renderer.quality==='classic')renderer.optics?.clear();
  const cap=Number($('render-cap').value)||1.4;
  renderer.pixelRatio=renderer.dprTarget=Math.min(devicePixelRatio||1,cap);
  renderer.resize();
@@ -1476,7 +1615,7 @@ if(landed){if(!shipBody){shipBody=nearest;shipLocal=groundLocal?[...groundLocal]
  const pose=saved?.roverPose;if(roverBody===nearest&&roverLocal&&pose?.bodyId===nearest.id&&Array.isArray(pose.local)&&pose.local.length===3&&pose.local.every(Number.isFinite)){
   roverLocal=V.norm(pose.local);const f=pose.forward;if(Array.isArray(f)&&f.length===3&&f.every(Number.isFinite)&&V.len(f)>.001)roverForwardVec=V.norm(f);
  }
- exitShip();}
+ exitShip();if(nearest.kind==='asteroid'&&saved?.tetherBody===nearest.id)safetyLine={bodyId:nearest.id,length:60};}
 updateBodyUI();setTimeout(()=>$('boot').classList.add('ready'),170);requestAnimationFrame(loop);
 // Update 4 surface adapter. Never replaces flight, camera, rendering or boarding controls.
 // 9G: only a powered, landed, nearby ship can recharge the EVA scanner.
@@ -3855,8 +3994,9 @@ function asteroidMiningContextLW07(){
  const survey=deposit?resources8c.observations().find(x=>x.siteId===deposit.id&&x.instrument==='EVA field spectrometer'):null;
  const distance=deposit&&local?Math.acos(V.clamp(V.dot(V.norm(local),V.norm(deposit.local)),-1,1))*body.radius:Infinity;
  const shipDistance=available&&shipLocal&&local?Math.acos(V.clamp(V.dot(V.norm(local),V.norm(shipLocal)),-1,1))*body.radius:Infinity;
+ const jet=!!(available&&body.isComet&&body.activity>.8&&Math.sin(simTime*.18+body.seed)>.86&&!safetyLine);
  const pouch=materials8a.used(StarfallAsteroidMiningLW07.POUCH),active=asteroidMiningLW07.active;
- return{available,bodyId:body?.id||null,deposit,surveyed:!!survey,depositLabel:deposit?.label||'No local deposit',
+ return{available,jet,bodyId:body?.id||null,deposit,surveyed:!!survey,depositLabel:deposit?.label||'No local deposit',
   remainingKg:deposit?resources8c.remaining(deposit):0,nearDeposit:distance<=Math.max(12,(body?.radius||0)*.035),
   nearShip:shipDistance<=40,pouchMassKg:pouch.massKg,pouchVolumeM3:pouch.volumeM3,active:active?{...active,progress:V.clamp(active.elapsedS/active.durationS,0,1)}:null};
 }
@@ -3870,7 +4010,9 @@ function asteroidSurveyLW07(local=evaLocal){
 function asteroidMineStartLW07(){
  const ctx=asteroidMiningContextLW07(),tool=window.StarfallMultitool9G;
  if(!ctx.available||!ctx.deposit)throw Error('Stand on a landable asteroid surface with an accessible deposit');
+ if(ctx.jet)throw Error('Active gas jet · attach safety line or wait for it to subside');
  if(ctx.remainingKg<StarfallAsteroidMiningLW07.BATCH.massKg)throw Error('This surveyed deposit is depleted or has less than a 2 kg batch remaining');
+ if(nearest.isComet&&ctx.pouchVolumeM3+2/850>StarfallAsteroidMiningLW07.LIMITS.pouchVolumeM3)throw Error('Stow ice before the next extraction');
  if(ctx.pouchMassKg+StarfallAsteroidMiningLW07.BATCH.massKg>StarfallAsteroidMiningLW07.LIMITS.pouchMassKg||ctx.pouchVolumeM3+StarfallAsteroidMiningLW07.BATCH.massKg*StarfallAsteroidMiningLW07.BATCH.volumeM3PerKg>StarfallAsteroidMiningLW07.LIMITS.pouchVolumeM3)throw Error('EVA sample pouch is full; stow its contents at the ship first');
  if(!tool)throw Error('EVA multitool is not initialized');
  return asteroidMiningLW07.start({deposit:ctx.deposit,surveyed:ctx.surveyed,bodyId:ctx.bodyId,
@@ -3886,7 +4028,7 @@ function asteroidMineTransferLW07(){
 }
 function asteroidMiningAdvanceLW07(dt){
  const active=asteroidMiningLW07.active,tool=window.StarfallMultitool9G;if(!active||!tool)return;
- const ctx=asteroidMiningContextLW07(),enabled=ctx.available&&ctx.bodyId===active.bodyId&&ctx.nearDeposit;
+ const ctx=asteroidMiningContextLW07(),enabled=ctx.available&&ctx.bodyId===active.bodyId&&ctx.nearDeposit&&ctx.deposit?.id===active.siteId&&!ctx.jet;
  let remaining=Math.min(4,Math.max(0,dt*timeScale)),guard=0;
  while(remaining>1e-6&&guard++<3){
   const slice=Math.min(2,remaining),step=asteroidMiningLW07.advance(slice,tool.chargeJ,{enabled});

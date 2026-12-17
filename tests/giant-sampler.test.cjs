@@ -43,3 +43,21 @@ test('Reloaded winch recovers a single sealed cell, then reuses the same hardwar
  assert.deepEqual(second.stock,next);assert.equal(second.state.active.id,'sonde-2');
  assert.throws(()=>P.validate(second.state,100));
 });
+const Drop=require('../src/physics/drop-probe.js');
+const carrier={...c,body:b,time:0,r:[0,7350000,0],v:[0,0,0],rangeM:45000};
+test('Independent drop spends stock and power, transmits only in range and resumes after reload',()=>{
+ const q=Drop.launch([],stock,carrier);
+ const ledger=M.create(q.stock),h=Drop.validate(q.history,ledger,742);
+ assert.equal(q.energyJ,c.energyJ-250000);
+ assert.ok(Math.abs(ledger.used('drop-1').massKg-3)<1e-6);
+ assert.throws(()=>Drop.launch(h,q.stock,carrier));
+ assert.throws(()=>Drop.validate(h,M.create(stock),742));
+ const a=h[0];Drop.tick(a,2,carrier);
+ assert.equal(a.received,1);assert.ok(a.latest.heightM<150000);
+ const saved=structuredClone(a);
+ Drop.tick(a,2,{...carrier,rangeM:0});
+ for(let i=0;i<20;i++)Drop.tick(saved,.1,{...carrier,rangeM:0});
+ assert.equal(a.received,1);assert.deepEqual(saved.r,a.r);
+ for(let i=0;i<160;i++)Drop.tick(a,4,{...carrier,link:false});
+ assert.notEqual(a.phase,'DESCENT');assert.equal(a.received,1);
+});

@@ -24,7 +24,12 @@ function redraw(){
   const state=m.status==='EVIDENCE'?'OBSERVED':'NOT VERIFIED';
   line.textContent=(state==='OBSERVED'?'✓ ':'○ ')+m.title+' · '+state;
   line.title=m.requirement;line.style.opacity=m.status==='EVIDENCE'?'1':'.76';
-  list.append(line);}
+  const detail=document.createElement('div'),title=document.createElement('button'),hint=document.createElement('p');
+  title.type='button';title.className='science-action';title.textContent=line.textContent;
+  title.setAttribute('aria-expanded','false');hint.hidden=true;
+  title.onclick=()=>{hint.hidden=!hint.hidden;title.setAttribute('aria-expanded',String(!hint.hidden));};
+  hint.className='panel-note';hint.textContent=m.requirement;detail.append(title,hint);
+  list.append(detail);}
  verdict.textContent=audit.claim+
   (audit.integrity.suspiciousFixtureLots?(' · WARNING: '+audit.integrity.suspiciousFixtureLots+' test/debug lot(s) currently in this save.'):'');
 }

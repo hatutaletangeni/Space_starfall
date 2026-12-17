@@ -87,6 +87,15 @@ function validateState(s,seed){
  if(s.equipmentT15){path('T15 service schema',s.equipmentT15.schema===15);
   uniqueRows(s.equipmentT15.events,'id','service event IDs');
  }
+ if(s.flightGalaxy?.drops&&root.StarfallDropProbe){
+  const stock=root.StarfallMaterials8A.create(s.materials8a);
+  root.StarfallDropProbe.validate(s.flightGalaxy.drops,stock,seed);
+ }
+ if(s.flightGalaxy?.sampler&&root.StarfallSampler){
+  const stock=root.StarfallMaterials8A.create(s.materials8a);
+  const sample=root.StarfallSampler.validate(s.flightGalaxy.sampler,seed);
+  root.StarfallSampler.reconcile(sample,stock);
+ }
  if(s.flightGalaxy?.seed!==undefined)path('flight snapshot wrong galaxy seed',s.flightGalaxy.seed===seed);
  return {launches:launch?.launches?.length||0,rovers:launch?.rovers?.length||0,satellites:launch?.satellites?.length||0,
   outposts:outpost?.items?.length||0,photos:media?.photos?.length||0,blueprints:s.research7e?.blueprints?.length||0,
