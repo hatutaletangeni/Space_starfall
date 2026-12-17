@@ -7,7 +7,7 @@
   {name:'Navigate',number:'01',hint:'Choose a destination and travel to it',page:'Overview',
    actions:[['STAR CHART','chart-open'],['OBSERVATORY','obs-open'],['FIND MY TRUCK','truck-plot-course8b'],['SURFACE MAP','survey-open'],['FLIGHT SYSTEMS','systems-toggle']]},
   {name:'Explore',number:'02',hint:'Land, survey and investigate',page:'Explore',
-   actions:[['WORLD SURVEY','survey-open'],['FIELD LAB','field-open'],['DISCOVERIES','discovery-open'],['ECOLOGY','ecology-open'],['RUINS','ruin-open']]},
+   actions:[['WORLD SURVEY','survey-open'],['FIELD LAB','field-open'],['DISCOVERIES','discovery-open'],['ECOLOGY','ecology-open'],['RUINS','ruin-open'],['ATMOSPHERIC PROBE','sonde-open']]},
   {name:'Build',number:'03',hint:'Prepare and construct your equipment',page:'Engineer',
    actions:[['ENGINEERING WORKBENCH','workbench-open'],['ROCKET LAB','launch-open'],['RESOURCE TEST LAB','@resources'],['ASSET MANAGER','asset-open'],['OUTPOSTS','outpost-open']]},
   {name:'Operate',number:'04',hint:'Use vehicles, machinery and missions',page:'Operate',
