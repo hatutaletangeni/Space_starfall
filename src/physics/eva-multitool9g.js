@@ -57,7 +57,7 @@
   if(miningStatus&&mining?.available){
    const task=mining.active?('EXTRACTING · '+Math.round(mining.active.progress*100)+'%'):
     mining.surveyed?'SURVEYED · '+mining.depositLabel+' · '+mining.remainingKg.toFixed(0)+' kg modeled accessible':'NOT SURVEYED · select Geology / spectroscopy and SCAN';
-   miningStatus.textContent=task+' · POUCH '+mining.pouchMassKg.toFixed(1)+' / 20 kg'+(mining.nearShip?' · SHIP WITHIN HAND-CARRY RANGE':'');
+   miningStatus.textContent=(mining.jet?'JET · ATTACH LINE OR WAIT · ':'')+task+' · POUCH '+mining.pouchMassKg.toFixed(1)+' / 20 kg'+(mining.nearShip?' · SHIP WITHIN HAND-CARRY RANGE':'');
   }
   if(mineButton)mineButton.disabled=busy||!mining?.available||!mining.surveyed||!mining.nearDeposit||!!mining.active||chargeJ<9600;
   if(transferButton)transferButton.disabled=busy||!mining?.available||!mining.nearShip||mining.pouchMassKg<=0||!!mining.active;
@@ -133,7 +133,7 @@
     if(!observation||!observation.id)throw Error('Authoritative instrument returned no reading');
     chargeJ=Math.max(0,chargeJ-cost(job.instrument));lastObservation=observation;
     if(job.instrument==='spectrometer'&&after.body?.kind==='asteroid'&&typeof RT.asteroidSurveyLW07==='function'){
-     try{const prospect=RT.asteroidSurveyLW07(job.local);status(prospect?'ASTEROID DEPOSIT SURVEYED · '+prospect.gradeBand.toUpperCase()+' GRADE BAND':'SPECTROMETER READING COMPLETE · no local deposit detected');}
+     try{const prospect=RT.asteroidSurveyLW07(job.local);status(prospect?'DEPOSIT SURVEYED · '+prospect.gradeBand.toUpperCase()+' GRADE BAND':'SPECTROMETER READING COMPLETE · no local deposit detected');}
      catch(prospectError){status('SPECTROMETER READING SAVED · '+String(prospectError.message||prospectError));}
     }
     lastVisualTarget=job.instrument==='bioassay'?visibleTarget():null;

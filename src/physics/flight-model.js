@@ -5,7 +5,7 @@
 (function(root){'use strict';
 const P=root.StarfallPhysics;if(!P)throw Error('Physics foundation must load first.');
 const {vec,G0,SIGMA}=P;
-function atmosphere(body,altitudeM){if(!body||body.kind==='moon'||(body.type!=='Gas Giant'&&!body.landable)||body.type==='Shattered')return{densityKgM3:0,pressurePa:0,temperatureK:0,scaleHeightM:0};
+function atmosphere(body,altitudeM){if(!body||body.isComet||body.id?.endsWith('-comet')||body.kind==='moon'||(body.type!=='Gas Giant'&&!body.landable)||body.type==='Shattered')return{densityKgM3:0,pressurePa:0,temperatureK:0,scaleHeightM:0};
  const sea=({Rocky:.025,Desert:.7,Ice:.015,Temperate:1.12,Ocean:1.37,Volcanic:2.4,Lush:1.20,'Gas Giant':1.25}[body.type]||0);
  if(!sea)return{densityKgM3:0,pressurePa:0,temperatureK:0,scaleHeightM:0};
  const t=({Rocky:210,Desert:310,Ice:155,Temperate:288,Ocean:298,Volcanic:390,Lush:295,'Gas Giant':170}[body.type]||260),H=({Rocky:5500,Desert:9100,Ice:4500,Temperate:8500,Ocean:8800,Volcanic:10500,Lush:8700,'Gas Giant':26000}[body.type]||8000);

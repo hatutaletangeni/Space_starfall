@@ -2,6 +2,7 @@
  * Star-to-star separation >= 100 times the diameter of the larger of the pair.
  * Runtime orbital positions are calculated in JS double precision. */
 (function(root){'use strict';
+const Comets=root.StarfallComets||(typeof module!=='undefined'&&module.exports&&typeof require==='function'?require('./physics/comet-nucleus.js'):null);
 const TAU=Math.PI*2, MAX_PLANET_RADIUS=2400, MIN_STAR_RADIUS=MAX_PLANET_RADIUS*10;
 const types=['Rocky','Desert','Ice','Temperate','Ocean','Volcanic','Lush','Gas Giant','Shattered'];
 const sky={Rocky:[.46,.44,.40],Desert:[.75,.49,.31],Ice:[.48,.70,.83],Temperate:[.40,.65,.85],Ocean:[.38,.74,.95],Volcanic:[.83,.38,.24],Lush:[.43,.72,.58],'Gas Giant':[.76,.63,.51],Shattered:[.48,.39,.32]};
@@ -99,7 +100,10 @@ for(let s=0;s<count;s++){
  const galaxy={seed,systems,byId,allWorlds,time:0,MIN_STAR_RADIUS,MAX_PLANET_RADIUS,starSpacingDiameters:100,
   update(t){this.time=t;for(const sys of systems){if(sys.dormant)continue;for(const p of sys.planets){p.spinAngle=p.spinPhase+t*TAU/p.spinPeriod;const a=p.phase+t*TAU/p.orbitPeriod,d=orbitOffset(p.orbitRadius,a,p.tilt);p.position=[sys.position[0]+d[0],sys.position[1]+d[1],sys.position[2]+d[2]];
    for(const moon of p.moons){moon.spinAngle=moon.spinPhase+t*TAU/moon.spinPeriod;const b=moon.phase+t*TAU/moon.orbitPeriod,o=orbitOffset(moon.orbitRadius,b,moon.tilt);moon.position=[p.position[0]+o[0],p.position[1]+o[1],p.position[2]+o[2]];}
-  }for(const comet of sys.comets){const a=comet.phase+t*TAU/comet.period,e=comet.eccentricity,rr=comet.a*(1-e*e)/(1+e*Math.cos(a));const rel=orbitOffset(rr,a,comet.inclination);comet.position=sys.position.map((v,i)=>v+rel[i]);comet.tail=rel.map(v=>v/(rr||1));}}},
+  }for(const comet of sys.comets){
+   if(Comets){Comets.update(comet,sys,t);byId.set(comet.id,comet);}
+   else{const a=comet.phase+t*TAU/comet.period,e=comet.eccentricity,r=comet.a*(1-e*e)/(1+e*Math.cos(a)),rel=orbitOffset(r,a,comet.inclination);comet.position=sys.position.map((v,i)=>v+rel[i]);comet.tail=rel.map(v=>v/r);}
+  }}},
   nearestSystem(pos){let best=null,min=Infinity;const cx=Math.round(pos[0]/6.4e9),cy=Math.round(pos[1]/6.4e9),cz=Math.round(pos[2]/6.4e9);const candidates=originalSystems.slice();for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++){const s=catalogCells.get((cx+dx)+','+(cy+dy)+','+(cz+dz));if(s)candidates.push(s);}if(candidates.length===originalSystems.length)candidates.push(...catalog);for(const sys of candidates){const d=Math.hypot(...pos.map((v,i)=>v-sys.position[i]))-sys.maxOrbit;if(d<min){best=sys;min=d;}}return best;},
   nearbySystems(pos,range=3e8){const out=originalSystems.filter(sys=>Math.hypot(...pos.map((v,i)=>v-sys.position[i]))<range+sys.maxOrbit+sys.star.radius);if(range>6e9){for(const sys of catalog)if(Math.hypot(...pos.map((v,i)=>v-sys.position[i]))<range+sys.maxOrbit+sys.star.radius)out.push(sys);return out;}const cx=Math.round(pos[0]/6.4e9),cy=Math.round(pos[1]/6.4e9),cz=Math.round(pos[2]/6.4e9);for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++){const sys=catalogCells.get((cx+dx)+','+(cy+dy)+','+(cz+dz));if(sys&&Math.hypot(...pos.map((v,i)=>v-sys.position[i]))<range+sys.maxOrbit+sys.star.radius)out.push(sys);}return out;},
   nearestBody(pos){let chosen=null,distance=Infinity;for(const sys of [...originalSystems,...liveCatalog.values()]){const centerDist=Math.hypot(...pos.map((v,i)=>v-sys.position[i]));if(centerDist-sys.maxOrbit>distance+20000)continue;
@@ -143,13 +147,17 @@ for(let s=0;s<count;s++){
   while(liveCatalog.size>MAX_LIVE){const oldest=liveCatalog.keys().next().value,old=liveCatalog.get(oldest);
    if(old===sys){break;}if(old.id===galaxy.pinnedSystemId){liveCatalog.delete(oldest);liveCatalog.set(oldest,old);continue;}liveCatalog.delete(oldest);
    for(const b of old.bodies){byId.delete(b.id);const i=allWorlds.indexOf(b);if(i>=0)allWorlds.splice(i,1);}
+   for(const c of old.comets)byId.delete(c.id);
    old.bodies=[];old.planets=[];old.belts=[];old.comets=[];old.nebulae=[];old.maxOrbit=0;old.dormant=true;
   }
   return sys;
  };
  galaxy.updateSystem=function(sys,t){for(const p of sys.planets){p.spinAngle=p.spinPhase+t*TAU/p.spinPeriod;const a=p.phase+t*TAU/p.orbitPeriod,d=orbitOffset(p.orbitRadius,a,p.tilt);
   p.position=sys.position.map((v,i)=>v+d[i]);for(const m of p.moons){m.spinAngle=m.spinPhase+t*TAU/m.spinPeriod;const b=m.phase+t*TAU/m.orbitPeriod,o=orbitOffset(m.orbitRadius,b,m.tilt);m.position=p.position.map((v,i)=>v+o[i]);}}
-  for(const comet of sys.comets){const a=comet.phase+t*TAU/comet.period,e=comet.eccentricity,rr=comet.a*(1-e*e)/(1+e*Math.cos(a)),rel=orbitOffset(rr,a,comet.inclination);comet.position=sys.position.map((v,i)=>v+rel[i]);comet.tail=rel.map(v=>v/(rr||1));}
+  for(const comet of sys.comets){
+   if(Comets){Comets.update(comet,sys,t);byId.set(comet.id,comet);}
+   else{const a=comet.phase+t*TAU/comet.period,e=comet.eccentricity,r=comet.a*(1-e*e)/(1+e*Math.cos(a)),rel=orbitOffset(r,a,comet.inclination);comet.position=sys.position.map((v,i)=>v+rel[i]);comet.tail=rel.map(v=>v/r);}
+  }
  };
  galaxy.hydrateNear=function(pos,targetSys){
   if(targetSys?.dormant){const d=Math.hypot(...pos.map((v,i)=>v-targetSys.position[i]));if(d<Math.max(3e7,targetSys.star.radius*12))this.activate(targetSys);}

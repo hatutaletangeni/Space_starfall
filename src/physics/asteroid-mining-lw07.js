@@ -21,7 +21,7 @@ function normalize(saved){
   !Array.isArray(saved.history)||saved.history.length>500||
   !saved.history.every(x=>validId(x.id)&&typeof x.status==='string')||
   (saved.active!==null&&saved.active!==undefined&&(!validId(saved.active.id)||
-   saved.active.type!=='EVA_ASTEROID'||!validId(saved.active.bodyId)||!validId(saved.active.siteId)||
+   !['EVA_ASTEROID','EVA_COMET'].includes(saved.active.type)||!validId(saved.active.bodyId)||!validId(saved.active.siteId)||
    !finite(saved.active.elapsedS)||!finite(saved.active.energyJ)||!finite(saved.active.durationS)||
    !saved.active.deposit||!validId(saved.active.deposit.id)));
  if(invalid)return{schema:1,sequence:Number.isSafeInteger(saved.sequence)&&saved.sequence>=0?saved.sequence:0,active:null,
@@ -42,9 +42,9 @@ function create(saved,Materials,Resources){
   if(deposit.accessibleMassKg<BATCH.massKg)throw Error('This deposit has less than 2 kg of accessible material');
   if(!finite(chargeJ)||chargeJ<BATCH.energyJ)throw Error('EVA multitool needs at least 9.6 kJ for a 2 kg extraction');
   state.sequence++;
-  state.active={id:'lw07:eva-extract:'+state.sequence,type:'EVA_ASTEROID',bodyId,siteId:deposit.id,
+  state.active={id:'lw07:eva-extract:'+state.sequence,type:bodyId.endsWith('-comet')?'EVA_COMET':'EVA_ASTEROID',bodyId,siteId:deposit.id,
    deposit:clone(deposit),massKg:BATCH.massKg,elapsedS:0,durationS:BATCH.durationS,
-   powerW:BATCH.powerW,energyJ:0,volumeM3PerKg:BATCH.volumeM3PerKg};
+   powerW:BATCH.powerW,energyJ:0,volumeM3PerKg:bodyId.endsWith('-comet')?1/850:BATCH.volumeM3PerKg};
   return clone(state.active);
  }
  function advance(dt,availableEnergyJ,{enabled=true}={}){
@@ -67,14 +67,14 @@ function create(saved,Materials,Resources){
   const nextResources=Resources.create(resources.serialize());
   const pouch=nextMaterials.used(POUCH);
   if(pouch.massKg+BATCH.massKg>LIMITS.pouchMassKg+1e-8||
-   pouch.volumeM3+BATCH.massKg*BATCH.volumeM3PerKg>LIMITS.pouchVolumeM3+1e-8)
+   pouch.volumeM3+BATCH.massKg*a.volumeM3PerKg>LIMITS.pouchVolumeM3+1e-8)
    throw Error('EVA sample pouch is full; return to the ship and transfer samples');
   if(nextResources.remaining(a.deposit)<a.massKg)throw Error('Asteroid deposit depleted before extraction could commit');
   const lot={id:'lw07:lot:'+a.id,containerId:POUCH,materialId:a.deposit.type,
    massKg:a.massKg,volumeM3:a.massKg*a.volumeM3PerKg,grade:a.deposit.grade,provenance:a.deposit.id};
   try{nextMaterials.importLot(lot);}catch(error){if(/capacity/i.test(String(error.message||error)))throw Error('EVA sample pouch is full; return to the ship and transfer samples');throw error;}
   nextResources.extract(a.deposit,a.massKg,{id:a.id,depositId:a.deposit.id,
-   destinationContainerId:POUCH,status:'COMMITTED',provenance:'LW07 EVA asteroid extraction'});
+   destinationContainerId:POUCH,status:'COMMITTED',provenance:a.type==='EVA_COMET'?'EVA comet ice':'LW07 EVA asteroid extraction'});
   const receipt={id:a.id,type:a.type,status:'COMMITTED',bodyId:a.bodyId,siteId:a.siteId,
    massKg:a.massKg,source:a.siteId,destination:POUCH,energyJ:a.energyJ};
   state.history.push(receipt);if(state.history.length>500)state.history.shift();state.active=null;

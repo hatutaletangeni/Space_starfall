@@ -55,6 +55,18 @@ with sync_playwright() as pw:
         }""")
         assert abs(before-result[0]-3.15)<1e-6 and abs(result[1]-3.15)<1e-6,result
         assert result[2]==1 and result[3]==result[4]>0 and result[5] is None,result
+        open_probe()
+        press(page.locator('#drop-launch'))
+        assert page.locator('#drop-launch').is_disabled(),page.locator('#drop-message').text_content()
+        page.wait_for_function("SF.load().flightGalaxy.drops[0].received>0",timeout=90000)
+        page.reload()
+        page.wait_for_function('!!window.StarfallRuntime')
+        assert page.evaluate("""()=>{
+          const d=SF.load().flightGalaxy.drops[0],m=StarfallRuntime.materials8a;
+          return d.latest.heightM<150000 && d.received>0 && Math.abs(m.used(d.id).massKg-3)<1e-6 &&
+            SF.load().discoveries.filter(x=>x.id==='probe:'+d.id+':'+d.bodyId).length===1;
+        }""")
+        print('PASS independent descent, radio receipt, journal and reload',flush=True)
         # Fly through the recovery boundary and climb away under real inputs.
         page.keyboard.down('c')
         page.wait_for_function('STARFALL_DEBUG.state.altitude<=120.1')
